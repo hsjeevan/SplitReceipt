@@ -1,0 +1,11 @@
+.DS_Store
+*.key
+.env*
+splitreceipt-*.json
+# real receipts / OCR dumps contain personal data
+receipts/
+ocr/
+*.jpg
+*.jpeg
+*.heic
+*.png
