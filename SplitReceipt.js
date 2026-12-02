@@ -344,7 +344,7 @@ function parseAI(raw) {
     price: +num(i && i.price).toFixed(2),
   })).filter(i => i.price > 0).slice(0, 60);
   if (!items.length) return null;
-  const out = { items, tax: Math.max(0, +num(j.tax).toFixed(2)), tip: Math.max(0, +num(j.tip).toFixed(2)), total: Math.max(0, +num(j.total).toFixed(2)), store: String(j.store || "").trim().slice(0, 60), checked: false };
+  const out = { items, tax: Math.max(0, +num(j.tax).toFixed(2)), tip: Math.max(0, +num(j.tip).toFixed(2)), total: Math.max(0, +num(j.total).toFixed(2)), store: String(j.store || "").trim().slice(0, 60), category: String(j.category || "").trim().slice(0, 40), checked: false };
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(j.date || ""))) out.date = j.date;
   const s = items.reduce((x, i) => x + i.price, 0) + out.tax + out.tip;
   out.checked = out.total > 0 && Math.abs(s - out.total) < 0.015;
@@ -856,6 +856,7 @@ var CAT_GUESS=[[/restaurant|cafe|caf\u00e9|grill|kitchen|pizza|burger|taco|sushi
  [/\bgas\b|fuel|shell|chevron|exxon|bp\b|gallons?/i,/gas|fuel/i]];
 function guessCat(text){for(var i=0;i<CAT_GUESS.length;i++)if(CAT_GUESS[i][0].test(text)){var c=CATS.filter(function(c){return CAT_GUESS[i][1].test(c.name)})[0];if(c)return c.id}
  var g=CATS.filter(function(c){return/^general$/i.test(c.name)})[0];return g?g.id:""}
+function aiCat(n){n=String(n||"").toLowerCase().trim();if(!n)return"";var c=CATS.filter(function(c){return c.name.toLowerCase()===n})[0]||CATS.filter(function(c){var m=c.name.toLowerCase();return m.indexOf(n)>=0||n.indexOf(m)>=0})[0];return c?String(c.id):""}
 function catName(){var o=$("cat").selectedOptions[0];return o&&o.value?o.text:""}
 window.refreshData=function(data){renderCats(data.cats);P=data.people;G=data.groups;var g=$("group").value;
  $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(x){return"<option value='"+x.id+"'>"+esc(x.name)+"</option>"}).join("");
@@ -869,7 +870,7 @@ window.start=function(data,opts){
  $("acAv").setAttribute("style",avStyle(ME));$("acAv").textContent=avTxt(ME);$("acName").textContent=data.me.full||data.me.name;$("acMail").textContent=data.me.email||"";
  $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(g){return"<option value='"+g.id+"'>"+esc(g.name)+"</option>"}).join("");
  resetForm(data.me.cur);
- if(opts.hasPhoto){hasPhoto=true;show("photoCard",true);show("viewBtn",true);aiShow(!opts.ai)}
+ if(opts.hasPhoto){hasPhoto=true;show("photoCard",true);show("viewBtn",true);aiShow(true)}
  if(opts.draft)applyDraft(opts.draft,!!opts.receipt);
  if(opts.receipt)loadReceipt(opts.receipt);
  if(opts.draft&&opts.draft.ocr&&!opts.receipt)setOcr(opts.draft.ocr);
@@ -899,9 +900,9 @@ function applyDraft(d,peopleOnly){
 
 /* ───────── receipt / photo ───────── */
 function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||Array.isArray(it.units)))it.units=mkUnits(it);return it}
-window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;var k=r.keep;if(!k||!$("date").value)$("date").value=r.date||today();if(!k||!$("desc").value.trim()){$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("")}if(!k||!$("cat").value)$("cat").value=guessCat((r.store||"")+"\n"+(ocrText||""));$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";aiShow(hasPhoto&&!r.checked);setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
+window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;var k=r.keep;if(!k||r.date||!$("date").value)$("date").value=r.date||today();if(!k||r.store||!$("desc").value.trim()){$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("")}var ac=aiCat(r.category);if(ac)$("cat").value=ac;else if(!k||!$("cat").value)$("cat").value=guessCat((r.store||"")+"\n"+(ocrText||""));$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";aiShow(hasPhoto);setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
 window.clearPhoto=function(){hasPhoto=false;aiShow(false);$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
-window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
+window.setPhoto=function(b64){aiShow(true);var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
 window.setOcr=function(t){ocrText=t||""};
 function scan(){act("scan",state())}
 function manual(){setMode("items");if(!items.length)addItem();else document.getElementById("itemsCard").scrollIntoView({behavior:"smooth"})}

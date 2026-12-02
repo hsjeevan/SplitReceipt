@@ -26,4 +26,7 @@ check("qty capped, bad date ignored, mismatch unchecked", r && r.items[0].qty ==
 
 check("garbage → null", parseAI("Sorry, I can't read that.") === null && parseAI("{not json}") === null && parseAI('{"items":[]}') === null && parseAI(undefined) === null);
 
+r = parseAI('{"store":"Shell","category":"Gas/fuel","items":[{"name":"Fuel","price":40}],"total":40}');
+check("category kept", r && r.category === "Gas/fuel");
+
 process.exit(fails ? 1 : 0);

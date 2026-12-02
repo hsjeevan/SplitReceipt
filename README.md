@@ -43,7 +43,7 @@ Then tap **Scan receipt**, pick people, check the items and tap **Review → Add
 | **Quantities** | `2 Dosa` or `Naan x3` gets a ×qty stepper. Split by count: of 5, you take 2 and a friend takes 3. |
 | **Store and date** | Read from the receipt. Both can be edited. |
 | **Check against the photo** | **View photo** opens the receipt. Pinch or double-tap to zoom, and press and hold to select and copy text (Live Text). |
-| **✨ Re-read** | When the items don't add up, one tap sends the photo to Apple Intelligence (Private Cloud Compute) through the Scan Receipt shortcut. It reads the items, tax, tip and total again. People, description, note and category stay as they were. Needs iOS 26 and Apple Intelligence. |
+| **✨ Re-read** | Shown whenever there's a receipt photo. One tap sends the photo to Apple Intelligence (Private Cloud Compute) through the Scan Receipt shortcut. It reads the store name, date, Splitwise category, items, tax, tip and total again. People and note stay as they were. Needs iOS 26 and Apple Intelligence. |
 | **Category & note** | Pick a Splitwise category (guessed from the receipt) and add an optional note, posted as a comment. |
 | **Split** | By item or evenly, with tax and tip shared in proportion. You choose a group, who paid, or several payers. |
 | **Post** | The receipt photo is attached to the expense and the result is checked against Splitwise. **Undo** is one tap. |
@@ -135,10 +135,10 @@ The shortcut passes one text value to Scriptable's **Run Script** action (script
 
   ```
   SPLITRECEIPT-AI
-  {"store": "...", "date": "YYYY-MM-DD", "items": [{"name": "...", "qty": 1, "price": 4.5}], "tax": 0, "tip": 0, "total": 0}
+  {"store": "...", "date": "YYYY-MM-DD", "items": [{"name": "...", "qty": 1, "price": 4.5}], "tax": 0, "tip": 0, "total": 0, "category": "Dining out"}
   ```
 
-  The JSON may arrive wrapped in code fences or other text. The app takes the first `{` to the last `}`, drops items without a positive price, and leaves the draft alone if nothing usable is left.
+  The JSON may arrive wrapped in code fences or other text. The app takes the first `{` to the last `}`, drops items without a positive price, matches `category` to your Splitwise categories by name, and leaves the draft alone if nothing usable is left.
 - **No clipboard.** The app never reads the clipboard for scans. Only the API key field and *Paste receipt text* use paste.
 
 ### Shortcut, if you build it by hand
