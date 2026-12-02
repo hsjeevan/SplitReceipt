@@ -1,64 +1,183 @@
 # SplitReceipt
 
-Scan a receipt on your iPhone, choose who had what, and post the split to [Splitwise](https://www.splitwise.com). Everything runs on the phone:
+Scan a receipt on your iPhone, choose who had what, and post the split to [Splitwise](https://www.splitwise.com).
 
+It runs entirely on the phone:
 - **[Scriptable](https://scriptable.app)** runs the app.
-- **Apple's on-device text recognition** (Live Text, through Shortcuts) reads the receipt.
-- **The Splitwise API** gets the expense.
+- **Apple's on-device text recognition** reads the receipt, through a small Shortcut.
+- **The Splitwise API**, called with your own API key, receives the expense.
+
+There is no server and no account other than Splitwise.
 
 > Status: early and still changing. Expect rough edges.
 
-## Features
+---
 
-- **Scan or pick a photo.** A small Shortcut opens the camera or your Photos, reads the text with Apple's OCR and passes it to the script.
-- **Receipt parser that checks the math.** Live Text often reads receipts column by column: all the names, then all the prices. The parser doesn't rely on line order. It looks for the receipt's own arithmetic (*items = subtotal* and *subtotal + tax + tip = total*) and tells you whether the items add up.
-  - It handles POS codes such as `8.99 TE` and `F $6.99 Tx1`.
-  - It handles comma decimals, discounts, weight and "3 FOR $1" lines, and gratuity.
-- **Split by item or evenly.** Friends you shared recent expenses with come first. Each item can be shared by anyone, tax and tip are shared in proportion, and you can pick who paid and a group.
-- **See the receipt while you check.** The shortcut also sends a small copy of the photo (location data removed), shown above the items. Tap it for full screen and double-tap to zoom, then fix any name or price.
-- **Store name.** Read from the receipt: the line above the street address, a "shopping at …" footer, or a line that names a café, market and so on.
-- **Several payers.** Choose *Paid by → Multiple people…* and enter what each person paid. The amounts must add up to the total before you can post.
-- **Review, post, check, undo.** After posting, the expense is read back from Splitwise to confirm it's there, and you can undo it in one tap. *Open Splitwise* opens the Splitwise app (`splitwise://`), or the website if the app isn't installed.
-- **Quantities.** Lines like `2 Masala Dosa` or `Naan x3` become an item with a ×2/×3 stepper, and you can split by count — of 5, you take 2 and a friend takes 3.
-- **Live Text on the photo.** View photo opens iOS's previewer: pinch to zoom, press and hold to select and copy text right on the receipt.
-- **Receipt attached.** The photo is uploaded with the Splitwise expense (turn off in Settings).
-- **Private by default.** *Split with* shows only the people you picked; the full friend list appears only while picking. The widget can hide names.
-- **Receipt date.** Taken from the receipt when it can be read, editable before posting.
-- **Drafts.** Your split and its photo are saved as you go and restored automatically (for 12 hours), so switching to the shortcut, Enter manually or an accidental close loses nothing.
-- **Settings (⚙︎).** Install the shortcut, turn clipboard reading off, paste receipt text, refresh friends, clear app data or disconnect Splitwise. Resets return you to the start screen.
-- **Home-screen widget, with no money shown.** Tapping it opens the app; the medium and large sizes have **Scan** and **Add manually** buttons. It shows your splits this month, recent splits (what, with whom, when) and the people you split with most.
+## Quick start (about 5 minutes)
 
-## Setup
+You need an iPhone, the free [Scriptable](https://apps.apple.com/app/scriptable/id1405459188) app and a Splitwise account.
 
-1. **Install [Scriptable](https://apps.apple.com/app/scriptable/id1405459188)** and add `SplitReceipt.js` as a script named `SplitReceipt`. You can copy it into the Scriptable folder in iCloud Drive or paste it into a new script.
-2. **Import the shortcut.** In SplitReceipt tap ⚙︎ → *Install / update the Scan Receipt shortcut*, or open [`shortcut/Scan Receipt.shortcut`](shortcut/) on your iPhone. Its name must stay **Scan Receipt**. Or build it yourself:
-   - `Choose from Menu`: *Camera* → `Take Photo`, *Photos* → `Select Photos`
-   - `Extract Text from [Menu Result]`
-   - `Resize [Menu Result]` to width 1100 → `Convert` to JPEG (quality 0.55, don't keep metadata) → `Base64 Encode`
-   - `Text`: `[Extracted Text]`, a new line, `---SPLITRECEIPT-IMAGE---`, a new line, `[Base64 Encoded]`
-   - `Copy [Text] to Clipboard`
-   - `Open URLs`: `scriptable:///run/SplitReceipt?source=clip`
-3. **Connect Splitwise.** On first run the app walks you through it: open Splitwise Apps, register an app with any name, copy its API key and paste it in. The key is checked with Splitwise and kept in the iOS Keychain. Disconnect any time from Settings.
-4. **Optional widget.** Add a Scriptable widget to your home screen and set its script to SplitReceipt.
+1. **Add the script.** In Scriptable, tap **+**, paste the contents of [`SplitReceipt.js`](SplitReceipt.js) and name the script exactly **`SplitReceipt`**.
+   *From a Mac with iCloud Drive:* copy the file to `~/Library/Mobile Documents/iCloud~dk~simonbs~Scriptable/Documents/SplitReceipt.js`.
+2. **Run it and connect Splitwise.** The first screen walks you through it:
+   - Open **Splitwise Apps** and register an app with any name. The website field can be `https://example.com`.
+   - Copy the **API key** and paste it in.
+   - Tap **Connect**. The key is checked and stored in the iOS Keychain.
+3. **Install the shortcut.** In the app tap **⚙︎ → Install / update the Scan Receipt shortcut**.
+   - If Add Shortcut doesn't open, go to **Files → Downloads** and tap `Scan Receipt.shortcut`.
+   - The shortcut must be named **Scan Receipt**.
+4. **Allow paste (recommended).** Go to *iOS Settings → Apps → Scriptable → Paste from Other Apps → Allow*, so you aren't asked on every scan.
+5. **Optional widget.** Add a Scriptable widget to the Home Screen and set its script to **SplitReceipt**.
 
-The shortcut menu offers **Camera**, **Photos** and **Enter manually**. Scans are handed over through the clipboard, so iOS asks whether Scriptable may paste. Tap **Allow Paste**, or set it under *Settings → Apps → Scriptable → Paste from Other Apps*. You can switch clipboard reading off in the app's Settings.
+Then tap **Scan receipt**, pick people, check the items and tap **Review → Add to Splitwise**.
 
-## Privacy
+---
 
-- The receipt text is read on the device by Apple's OCR.
-- The only network calls go to `secure.splitwise.com`, with your own API key.
-- The API key stays in the iOS Keychain.
-- A small cache of your friends and balances is stored in Scriptable's local Documents folder.
+## What it does
 
-## Development
+| | |
+|---|---|
+| **Scan** | Camera or Photos through the shortcut, or **Add manually**. |
+| **Reads the math** | Finds items, tax, tip and total by checking *items = subtotal* and *subtotal + tax + tip = total*, even when the OCR reads columns out of order. Handles POS codes (`8.99 TE`), discounts, weighed items and gratuity. |
+| **Quantities** | `2 Dosa` or `Naan x3` gets a ×qty stepper. Split by count: of 5, you take 2 and a friend takes 3. |
+| **Store and date** | Read from the receipt. Both can be edited. |
+| **Check against the photo** | **View photo** opens the receipt. Pinch or double-tap to zoom, and press and hold to select and copy text (Live Text). |
+| **Split** | By item or evenly, with tax and tip shared in proportion. You choose a group, who paid, or several payers. |
+| **Post** | The receipt photo is attached to the expense and the result is checked against Splitwise. **Undo** is one tap. |
+| **Drafts** | Saved as you go (photo included) and restored automatically for 12 hours. |
+| **Privacy** | *Split with* shows only the people you picked. The widget never shows money and can hide names. |
+| **Settings ⚙︎** | Shortcut install, clipboard on/off, photo upload on/off, widget names, paste receipt text, refresh, clear data, disconnect. |
 
-The parser can be tested on a Mac with Node:
+---
+
+## Privacy and data
+
+- **Text recognition** happens on the device.
+- **Network:** the only calls go to `secure.splitwise.com`, using your key.
+- **API key:** stored in the iOS Keychain.
+- **Local files**, in Scriptable's local Documents folder: friend cache, draft, last photo and settings. **⚙︎ → Clear saved app data** removes them.
+
+---
+
+## For agents and developers
+
+Everything needed to install, change or verify the project without guessing.
+
+### Repository
+
+| Path | What it is |
+|---|---|
+| `SplitReceipt.js` | The whole app, in one Scriptable script. |
+| `shortcut/Scan Receipt.shortcut` | Signed iOS Shortcut, importable by anyone. |
+| `tests/parser.test.js` | Node tests for the receipt parser, date reader and name casing. |
+
+### Layout of `SplitReceipt.js` (top to bottom)
+
+1. **Constants:**
+   - `KC_SW`: Keychain key `splitreceipt_splitwise_key`;
+   - `SHORTCUT`: "Scan Receipt";
+   - `SCAN_URL`, `OPEN_URL`, `INSTALL_URL`;
+   - file paths `CACHE`, `STATE`, `SETTINGS`, `PHOTO`.
+2. **Splitwise helpers:**
+   - `sw(path, body)`: JSON;
+   - `swMultipart(path, fields, file)`: receipt upload;
+   - `loadData()`: you, friends, groups, recent splits.
+3. **Parser** (from `const MONEY =` to the `WIDGET` banner):
+   - `parseReceipt(text)` returns `{items:[{name,price,qty}], tax, tip, total, store, checked}`;
+   - `receiptDate(text)` returns `YYYY-MM-DD` or `null`;
+   - `tidy`, `titleCase`, `storeName`.
+4. **Widget:** `buildWidget()`. It runs when `config.runsInWidget`.
+5. **App:**
+   - boot logic: key, scan input, draft restore;
+   - one HTML page (`HTML`), shown in a `WebView`;
+   - the native loop.
+
+### How the page and the script talk
+
+- **Page to script:** the page queues messages with `act(name, data)`. The script polls `window.__take()` every 250 ms.
+- **Script to page:** the script calls page functions with `evaluateJavaScript`. Main ones: `start`, `loadReceipt`, `setPhoto`, `sent`, `verified`, `toast`.
+- **Messages:**
+  - `connect`, `openApps`, `pasteKey`;
+  - `scan`, `paste`, `view`, `draft`, `clearDraft`, `loadPhoto`;
+  - `setting`, `iosSettings`, `install`, `refresh`, `reset`;
+  - `submit`, `undo`, `open`, `openweb`.
+
+### Launch URLs
+
+| URL | Effect |
+|---|---|
+| `scriptable:///run/SplitReceipt` | Open the app. The draft is restored. |
+| `scriptable:///run/SplitReceipt?mode=manual` | Open with focus on adding items. |
+| `scriptable:///run/SplitReceipt?source=clip` | Read a scan from the clipboard (used by the shortcut). |
+| `shortcuts://run-shortcut?name=Scan%20Receipt` | Start a scan. |
+
+### Scan hand-off format
+
+The shortcut copies one text value to the clipboard and opens `?source=clip`:
+
+```
+<recognised text>
+---SPLITRECEIPT-IMAGE---
+<base64 JPEG, about 1100 px wide, quality 0.55, no metadata>
+```
+
+- **Marker required.** The app ignores the clipboard unless the marker line is present, so it never parses unrelated clipboard text.
+- **Shortcut parameter.** The same string, or `{text, image}`, can also be passed as the Run Script action's `args.shortcutParameter`.
+
+### Shortcut, if you build it by hand
+
+1. `Choose from Menu` with three options:
+   - **Camera** → `Take Photo`;
+   - **Photos** → `Select Photos`;
+   - **Enter manually** → `Open URLs` `scriptable:///run/SplitReceipt?mode=manual`, then `Stop This Shortcut`.
+2. `Extract Text from [Menu Result]`
+3. `Resize [Menu Result]` to width 1100 → `Convert` to JPEG (quality 0.55, metadata off) → `Base64 Encode` (line breaks: None)
+4. `Text`: `[Extracted Text]`, a new line, `---SPLITRECEIPT-IMAGE---`, a new line, `[Base64 Encoded]`
+5. `Copy [Text] to Clipboard`
+6. `Open URLs`: `scriptable:///run/SplitReceipt?source=clip`
+
+### Rebuilding the signed shortcut (macOS)
+
+Edit the workflow plist, for example with Python `plistlib`, then sign it:
+
+```bash
+shortcuts sign --mode anyone --input Shortcut.wflow --output "shortcut/Scan Receipt.shortcut"
+```
+
+### Splitwise API used
+
+Base URL: `https://secure.splitwise.com/api/v3.0/`. Auth: `Authorization: Bearer <API key>`.
+
+- **Reading:** `get_current_user`, `get_friends`, `get_groups`, `get_expenses?limit=200`.
+- **`create_expense`:**
+  - Fields: `cost`, `description`, `details`, `currency_code`, `group_id`, `date`, and `users__N__user_id` / `paid_share` / `owed_share`.
+  - Sent as multipart when it includes the `receipt` file.
+- **`get_expense/{id}`:** confirms the expense after posting.
+- **`delete_expense/{id}`:** Undo.
+
+### Verify a change
 
 ```bash
 node tests/parser.test.js
 ```
 
-The test cases are made-up receipts shaped like real Live Text output. Please don't commit real receipts: they contain addresses, card digits and names.
+All tests must print `PASS`. A quick syntax check for the whole script (it uses top-level `await`, like Scriptable):
+
+```bash
+node -e 'new (Object.getPrototypeOf(async function(){}).constructor)(require("fs").readFileSync("SplitReceipt.js","utf8"))'
+```
+
+On a phone:
+- scan a receipt;
+- post with a friend, using a description containing **TEST**;
+- check the expense in Splitwise;
+- tap **Undo**.
+
+### Rules for contributions
+
+- **No real data in the repo:** no real receipts, OCR dumps, photos, names or API keys. Test cases are made-up receipts shaped like real OCR output.
+- **Everything stays in one file,** `SplitReceipt.js`, so users can paste a single script.
+- **The widget never shows amounts.**
 
 ## License
 
