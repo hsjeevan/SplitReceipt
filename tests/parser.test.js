@@ -34,7 +34,7 @@ const q = parseReceipt("Cafe\n2 Coffee 8.00\nMuffin x3 9.00\nSubtotal 17.00\nTot
 const qOk = q.items.map(i => i.qty).join() === "2,3" && q.items[0].name === "Coffee";
 if (!qOk) fail++; console.log(qOk ? "PASS" : "FAIL", "quantities", qOk ? "" : JSON.stringify(q.items));
 const now = new Date(2026, 11, 2);
-for (const [t, want] of [["2/22/26 12:09 PM", "2026-02-22"], ["Date 22/11/2026", "2026-11-22"], ["Nov 28, 2026", "2026-11-28"], ["Call 404-555-1234", "null"]]) {
+for (const [t, want] of [["2/22/26 12:09 PM", "2026-02-22"], ["Date 22/11/2026", "2026-11-22"], ["Nov 28, 2026", "2026-11-28"], ["02-Nov-2024 8:15:30P", "2024-11-02"], ["16DEC24", "2024-12-16"], ["Sep 19,2025 01:42 PM", "2025-09-19"], ["Date : 22-04-2024", "2024-04-22"], ["Call 404-555-1234", "null"], ["1/5/2027", "null"]]) {
   const got = String(receiptDate(t, now)), ok = got === want;
   if (!ok) fail++; console.log(ok ? "PASS" : "FAIL", "date " + t, ok ? "" : got);
 }

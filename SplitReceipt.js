@@ -292,26 +292,33 @@ function tidy(n) {
 // "CHICKEN BBQ PIZZA" -> "Chicken BBQ Pizza": shouted words get title case; short codes (BBQ, IPA) and words with digits (V2) stay
 function titleCase(n) { return n.split(/(\s+)/).map(w => (/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w)) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(""); }
 // Receipt date as YYYY-MM-DD: 2/22/26, 22/02/2026, 2026-02-22, Feb 22 2026, 22 Feb. Null when missing or implausible.
-const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])\\.?";
+const MON3 = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+// Receipt date as YYYY-MM-DD. Handles 2/22/26, 22-04-2024, 2026-02-22, 2026/02/22, Feb 22 2026, Sep 19,2025,
+// 02-Nov-2024, 16DEC24, 22 Feb. Old receipts are fine (back to 2000); dates more than 2 days ahead are ignored.
 function receiptDate(text, now = new Date()) {
-  const ok = d => d && !isNaN(d) && d <= new Date(now.getTime() + 2 * 864e5) && d >= new Date(now.getTime() - 400 * 864e5);
+  const ok = d => d && !isNaN(d) && d.getFullYear() >= 2000 && d <= new Date(now.getTime() + 2 * 864e5);
   const fmtD = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   const yr = y => (y ? (+y < 100 ? 2000 + +y : +y) : now.getFullYear());
-  let m = text.match(/\b(20\d\d)-(\d\d)-(\d\d)\b/);
-  if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]); if (ok(d)) return fmtD(d); }
-  const re = /\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2}|\d{4})\b/g;
+  const make = (y, mo, da) => { const d = new Date(y, mo - 1, da); return mo >= 1 && mo <= 12 && d.getDate() === da && ok(d) ? fmtD(d) : null; };
+  const found = [];   // [position in text, date]
+  let m, re;
+  re = /\b(20\d\d)[\/.-](\d{1,2})[\/.-](\d{1,2})\b/g;
+  while ((m = re.exec(text))) { const r = make(+m[1], +m[2], +m[3]); if (r) found.push([m.index, r]); }
+  re = /\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})(?![\d:])/g;
   while ((m = re.exec(text))) {
-    let a = +m[1], b = +m[2];
-    const [mo, da] = a > 12 ? [b, a] : [a, b];   // US order unless the first number can't be a month
-    const d = new Date(yr(m[3]), mo - 1, da);
-    if (mo <= 12 && da <= 31 && d.getDate() === da && ok(d)) return fmtD(d);
+    const a = +m[1], b = +m[2];
+    // US order (month first) unless the first number can't be a month, or a '-' / '.' date reads day-first
+    const r = a > 12 ? make(yr(m[3]), b, a) : make(yr(m[3]), a, b) || make(yr(m[3]), b, a);
+    if (r) found.push([m.index, r]);
   }
-  const mn = "(" + MONTHS.join("|") + ")[a-z]*\\.?";
-  m = text.match(new RegExp("\\b" + mn + "\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})?", "i")) ;
-  if (m) { const d = new Date(yr(m[3]), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()), +m[2]); if (ok(d)) return fmtD(d); }
-  m = text.match(new RegExp("\\b(\\d{1,2})\\s+" + mn + ",?\\s*(\\d{4})?", "i"));
-  if (m) { const d = new Date(yr(m[3]), MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()), +m[1]); if (ok(d)) return fmtD(d); }
-  return null;
+  re = new RegExp("\\b" + MONTH + "[\\s-]*(\\d{1,2})(?:st|nd|rd|th)?(?:[\\s,.-]+(\\d{4}|\\d{2})(?![\\d:]))?", "gi");
+  while ((m = re.exec(text))) { const r = make(yr(m[3]), MON3.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, +m[2]); if (r) found.push([m.index, r]); }
+  re = new RegExp("\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]*" + MONTH + "(?:[\\s,.-]*(\\d{4}|\\d{2})(?![\\d:]))?", "gi");
+  while ((m = re.exec(text))) { const r = make(yr(m[3]), MON3.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, +m[1]); if (r) found.push([m.index, r]); }
+  if (!found.length) return null;
+  found.sort((x, y) => x[0] - y[0]);   // the first date printed on the receipt is the purchase date
+  return found[0][1];
 }
 function finish(out) {
   out.tax = +out.tax.toFixed(2); out.tip = +out.tip.toFixed(2); out.total = +(+out.total).toFixed(2);
@@ -523,6 +530,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .card{background:var(--card);margin:14px 16px;border-radius:20px;padding:16px;box-shadow:var(--shadow)}
 .lbl{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--mute);margin:0 0 10px;display:flex;justify-content:space-between;align-items:center;gap:10px}
 .lbl a{color:var(--acc2);text-transform:none;letter-spacing:0;font-weight:600;font-size:14px;padding:6px 0}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;text-align:left;line-height:20px}
+input::-webkit-date-and-time-value{text-align:left}
 input,select,textarea{width:100%;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;padding:12px;font-size:16px;outline:none;min-height:44px}
 input:focus,textarea:focus{border-color:var(--acc)}
 .grid{display:grid;grid-template-columns:1fr 84px;gap:10px;margin-top:10px}
