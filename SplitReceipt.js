@@ -23,7 +23,7 @@ const NAME = Script.name();
 const SCAN_URL = "shortcuts://run-shortcut?name=" + encodeURIComponent(SHORTCUT);
 // Import (or update) the companion Shortcut straight from the repo.
 const SHORTCUT_FILE = "https://raw.githubusercontent.com/hsjeevan/SplitReceipt/main/shortcut/Scan%20Receipt.shortcut";
-const INSTALL_URL = "shortcuts://import-shortcut?url=" + encodeURIComponent(SHORTCUT_FILE) + "&name=" + encodeURIComponent(SHORTCUT);
+const INSTALL_URL = SHORTCUT_FILE;   // Safari downloads the signed .shortcut and hands it to Shortcuts
 const OPEN_URL = "scriptable:///run/" + encodeURIComponent(NAME);
 const fm = FileManager.local();
 const CACHE = fm.joinPath(fm.documentsDirectory(), "splitreceipt-cache.json");
@@ -235,10 +235,11 @@ function cleanStore(l) {
 }
 function okName(l) {
   const letters = (l.match(/[a-z]/gi) || []).length;
-  return letters >= 4 && !/^\d+\s/.test(l) && letters > (l.match(/\d/g) || []).length * 2 && !/[!?]$/.test(l) && !NOT_NAME.test(l) &&
+  return letters >= 4 && !/^\d+\s/.test(l) && !/:\s*$/.test(l) && !/^(name|card|account|amount|date|time|approval|reference|mode|aid|mid)\b/i.test(l) && letters > (l.match(/\d/g) || []).length * 2 && !/[!?]$/.test(l) && !NOT_NAME.test(l) &&
     !NOISE.test(l) && !ADDRESS.test(l) && !PRICE_LINE.test(l) && !LABEL.test(l);
 }
 function storeName(lines) {
+  lines = lines.filter(l => !/:\s*$/.test(l));   // form labels ("Name:", "Card Type:") are never the store
   for (const l of lines) {
     const m = l.match(/(?:shopping|dining|eating)\s+at\s+([A-Za-z][\w'’ &.-]{2,30}?)[!.]*$/i);
     if (m && !/^us\b/i.test(m[1])) return cleanStore(m[1]);
@@ -505,9 +506,9 @@ input:focus{border-color:var(--acc)}
 .gear{margin-left:auto;background:rgba(255,255,255,.14);border:0;color:#fff;width:34px;height:34px;border-radius:17px;font-size:17px}
 .top{display:flex;align-items:center}
 #zoomer{position:fixed;inset:0;background:#000;z-index:30;overflow:auto;display:none;-webkit-overflow-scrolling:touch}
-#zoomer img{width:100%;display:block;transition:width .2s}
+#zoomer img{width:100%;display:block;transition:width .2s;margin-top:calc(env(safe-area-inset-top) + 56px);margin-bottom:120px}
 #zoomer.big img{width:230%}
-#zoomer .x{position:fixed;top:calc(env(safe-area-inset-top) + 12px);right:14px;z-index:31;background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:18px;padding:8px 14px;font-weight:600}
+#zoomer .x{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 44px);left:50%;transform:translateX(-50%);padding:12px 34px!important;font-size:16px;z-index:31;background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:18px;padding:8px 14px;font-weight:600}
 #zoomer .hint{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 14px);left:0;right:0;text-align:center;color:#bbb;font-size:13px}
 .paid{display:flex;align-items:center;gap:10px;margin-top:8px}.paid .nm{flex:1}.paid input{width:110px;text-align:right}
 .danger{background:#3a1715!important;color:#ff8a7a!important}
@@ -587,7 +588,7 @@ input:focus{border-color:var(--acc)}
 <div class="done" id="done"><div class="ck">✓</div><h2>Added to Splitwise</h2><p id="doneSub"></p>
  <p id="doneCheck" style="margin:-14px 0 22px;font-size:14px;font-weight:600"></p>
  <div style="width:100%;display:flex;flex-direction:column;gap:10px">
- <button class="btn" onclick="act('open')">Open Splitwise</button>
+ <button class="btn" onclick="openSW()">Open Splitwise</button>
  <button class="sbtn" style="flex:none;box-shadow:none" id="undoBtn" onclick="this.disabled=true;this.textContent='Undoing…';act('undo')">↩︎ Undo</button>
  <button class="sbtn" style="flex:none;box-shadow:none" onclick="act('close')">Done</button></div></div>
 <div class="toast" id="toast"></div>
@@ -711,6 +712,8 @@ function confirmReset(what,b){if(!b.dataset.armed){b.dataset.armed="1";b.textCon
 var paidAmt={};
 function payerChanged(){var multi=$("payer").value==="multi";$("paidBox").style.display=multi?"block":"none";if(multi)renderPaid();calc()}
 function renderPaid(){$("paidBox").innerHTML=sel.map(function(id){return"<div class='paid'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(pp(id).name)+" paid</span><input type='number' inputmode='decimal' placeholder='0.00' value='"+(paidAmt[id]||"")+"' oninput='paidAmt["+id+"]=parseFloat(this.value)||0;calc()'></div>"}).join("")+"<div id='paidLeft' style='font-size:13px;margin-top:8px;color:var(--mute)'></div>"}
+// Try the Splitwise app; if we're still on screen shortly after, it isn't installed → open the website.
+function openSW(){var left=false,h=function(){left=true};document.addEventListener("visibilitychange",h);window.addEventListener("blur",h);window.addEventListener("pagehide",h);act("open");setTimeout(function(){if(!left&&!document.hidden)act("openweb")},1800)}
 window.verified=function(ok,msg){var e=$("doneCheck");e.textContent=msg;e.style.color=ok?"var(--acc2)":"var(--neg)"};
 window.undone=function(ok,msg){var b=$("undoBtn");b.textContent=msg;if(ok){document.querySelector(".done h2").textContent="Expense removed";document.querySelector(".done .ck").textContent="↩︎"}else b.disabled=false};
 window.sent=function(ok,msg){if(ok){$("doneSub").textContent=msg;$("done").style.display="flex"}else{toast(msg,4000);calc()}};
@@ -764,7 +767,8 @@ while (open) {
     continue;
   }
 
-  if (msg.a === "open") { Safari.open("https://secure.splitwise.com/optional_applinks/")  /* universal link: opens the Splitwise app if installed, else the website */; break; }
+  if (msg.a === "open") { Safari.open("splitwise://"); continue; }            // the app's own URL scheme
+  if (msg.a === "openweb") { Safari.open("https://secure.splitwise.com/#/all"); continue; }
 
   if (msg.a === "reset") {
     for (const f of [CACHE, STATE]) if (fm.fileExists(f)) fm.remove(f);

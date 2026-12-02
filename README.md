@@ -18,7 +18,7 @@ Scan a receipt on your iPhone, choose who had what, and post the split to [Split
 - **See the receipt while you check.** The shortcut also sends a small copy of the photo (location data removed), shown above the items. Tap it for full screen and double-tap to zoom, then fix any name or price.
 - **Store name.** Read from the receipt: the line above the street address, a "shopping at …" footer, or a line that names a café, market and so on.
 - **Several payers.** Choose *Paid by → Multiple people…* and enter what each person paid. The amounts must add up to the total before you can post.
-- **Review, post, check, undo.** After posting, the expense is read back from Splitwise to confirm it's there, and you can undo it in one tap. *Open Splitwise* opens the app if it's installed and the website if not.
+- **Review, post, check, undo.** After posting, the expense is read back from Splitwise to confirm it's there, and you can undo it in one tap. *Open Splitwise* opens the Splitwise app (`splitwise://`), or the website if the app isn't installed.
 - **Settings (⚙︎).** Refresh friends, clear saved app data, or reset your API key.
 - **Home-screen widget, with no money shown.** It has a one-tap Scan button, your splits this month, recent splits (what, with whom, when) and the people you split with most.
 
