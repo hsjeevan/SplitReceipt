@@ -4,7 +4,7 @@
 const fs = require("fs"), path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "SplitReceipt.js"), "utf8");
 const start = src.indexOf("const MONEY ="), end = src.indexOf("// ─────────────────────────── WIDGET");
-const parseReceipt = new Function(src.slice(start, end) + ";return parseReceipt")();
+const { parseReceipt, receiptDate, tidy } = new Function(src.slice(start, end) + ";return { parseReceipt, receiptDate, tidy }")();
 
 const cases = [
   { name: "same-line items with tip",
@@ -29,4 +29,15 @@ for (const c of cases) {
   if (!ok) fail++;
   console.log(ok ? "PASS" : "FAIL", c.name, ok ? "" : JSON.stringify({ got, want: c.want, items: r.items }));
 }
+// quantities, dates and name casing
+const q = parseReceipt("Cafe\n2 Coffee 8.00\nMuffin x3 9.00\nSubtotal 17.00\nTotal 17.00");
+const qOk = q.items.map(i => i.qty).join() === "2,3" && q.items[0].name === "Coffee";
+if (!qOk) fail++; console.log(qOk ? "PASS" : "FAIL", "quantities", qOk ? "" : JSON.stringify(q.items));
+const now = new Date(2026, 11, 2);
+for (const [t, want] of [["2/22/26 12:09 PM", "2026-02-22"], ["Date 22/11/2026", "2026-11-22"], ["Nov 28, 2026", "2026-11-28"], ["Call 404-555-1234", "null"]]) {
+  const got = String(receiptDate(t, now)), ok = got === want;
+  if (!ok) fail++; console.log(ok ? "PASS" : "FAIL", "date " + t, ok ? "" : got);
+}
+const tc = tidy("CHICKEN BBQ PIZZA"), tcOk = tc === "Chicken BBQ Pizza";
+if (!tcOk) fail++; console.log(tcOk ? "PASS" : "FAIL", "title case keeps short codes", tcOk ? "" : tc);
 process.exit(fail ? 1 : 0);

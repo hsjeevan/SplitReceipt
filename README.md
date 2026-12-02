@@ -20,8 +20,11 @@ Scan a receipt on your iPhone, choose who had what, and post the split to [Split
 - **Several payers.** Choose *Paid by → Multiple people…* and enter what each person paid. The amounts must add up to the total before you can post.
 - **Review, post, check, undo.** After posting, the expense is read back from Splitwise to confirm it's there, and you can undo it in one tap. *Open Splitwise* opens the Splitwise app (`splitwise://`), or the website if the app isn't installed.
 - **Quantities.** Lines like `2 Masala Dosa` or `Naan x3` become an item with a ×2/×3 stepper, and you can split the units between different people.
-- **Safe photo viewer.** View the scanned photo (pinch to zoom, select text) or the raw scanned text without ever landing on a button that closes the app.
-- **Drafts.** Your split is saved as you go, so an accidental close can be resumed next time.
+- **Live Text on the photo.** View photo opens iOS's previewer: pinch to zoom, press and hold to select and copy text right on the receipt.
+- **Receipt attached.** The photo is uploaded with the Splitwise expense (turn off in Settings).
+- **Private by default.** *Split with* shows only the people you picked; the full friend list appears only while picking. The widget can hide names.
+- **Receipt date.** Taken from the receipt when it can be read, editable before posting.
+- **Drafts.** Your split and its photo are saved as you go and restored automatically (for 12 hours), so switching to the shortcut, Enter manually or an accidental close loses nothing.
 - **Settings (⚙︎).** Install the shortcut, turn clipboard reading off, paste receipt text, refresh friends, clear app data or disconnect Splitwise. Resets return you to the start screen.
 - **Home-screen widget, with no money shown.** Tapping it opens the app; the medium and large sizes have **Scan** and **Add manually** buttons. It shows your splits this month, recent splits (what, with whom, when) and the people you split with most.
 

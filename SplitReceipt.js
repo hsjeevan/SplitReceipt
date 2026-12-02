@@ -28,6 +28,8 @@ const OPEN_URL = "scriptable:///run/" + encodeURIComponent(NAME);
 const fm = FileManager.local();
 const CACHE = fm.joinPath(fm.documentsDirectory(), "splitreceipt-cache.json");
 const STATE = fm.joinPath(fm.documentsDirectory(), "splitreceipt-state.json");
+const SETTINGS = fm.joinPath(fm.documentsDirectory(), "splitreceipt-settings.json");
+const PHOTO = fm.joinPath(fm.documentsDirectory(), "splitreceipt-photo.txt");
 const q = args.queryParameters || {};
 
 const readJSON = p => { try { return fm.fileExists(p) ? JSON.parse(fm.readString(p)) : null; } catch (e) { return null; } };
@@ -41,6 +43,20 @@ async function sw(path, body) {
   r.headers = { Authorization: "Bearer " + Keychain.get(KC_SW), "Content-Type": "application/json" };
   r.timeoutInterval = 20;
   if (body) { r.method = "POST"; r.body = JSON.stringify(body); }
+  const j = await r.loadJSON();
+  if (r.response.statusCode >= 400) {
+    const e = new Error("Splitwise " + r.response.statusCode + ": " + JSON.stringify(j.errors || j.error || j));
+    e.auth = r.response.statusCode === 401; throw e;
+  }
+  return j;
+}
+// Same call as multipart form data, so a file (the receipt photo) can go with it.
+async function swMultipart(path, fields, file) {
+  const r = new Request("https://secure.splitwise.com/api/v3.0/" + path);
+  r.headers = { Authorization: "Bearer " + Keychain.get(KC_SW) };
+  r.method = "POST"; r.timeoutInterval = 60;
+  for (const [k, v] of Object.entries(fields)) r.addParameterToMultipart(k, String(v));
+  if (file) r.addFileDataToMultipart(file, "image/jpeg", "receipt", "receipt.jpg");
   const j = await r.loadJSON();
   if (r.response.statusCode >= 400) throw new Error("Splitwise " + r.response.statusCode + ": " + JSON.stringify(j.errors || j.error || j));
   return j;
@@ -270,8 +286,32 @@ function garbled(t) {
 }
 function tidy(n) {
   n = n.replace(/^\d{1,2}\s*[xX×@]?\s*(?=[A-Za-z])/, "").replace(/\s[xX×]\s?\d{1,2}\s*$/, "").replace(/[.\-:$=]+$/, "").replace(/\s{2,}/g, " ").trim();
-  if (n === n.toUpperCase()) n = n.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+  if (n === n.toUpperCase()) n = titleCase(n);
   return (n.length > 1 ? n : "Item").slice(0, 40);
+}
+// "CHICKEN BBQ PIZZA" -> "Chicken BBQ Pizza": shouted words get title case; short codes (BBQ, IPA) and words with digits (V2) stay
+function titleCase(n) { return n.split(/(\s+)/).map(w => (/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w)) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(""); }
+// Receipt date as YYYY-MM-DD: 2/22/26, 22/02/2026, 2026-02-22, Feb 22 2026, 22 Feb. Null when missing or implausible.
+const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+function receiptDate(text, now = new Date()) {
+  const ok = d => d && !isNaN(d) && d <= new Date(now.getTime() + 2 * 864e5) && d >= new Date(now.getTime() - 400 * 864e5);
+  const fmtD = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const yr = y => (y ? (+y < 100 ? 2000 + +y : +y) : now.getFullYear());
+  let m = text.match(/\b(20\d\d)-(\d\d)-(\d\d)\b/);
+  if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]); if (ok(d)) return fmtD(d); }
+  const re = /\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2}|\d{4})\b/g;
+  while ((m = re.exec(text))) {
+    let a = +m[1], b = +m[2];
+    const [mo, da] = a > 12 ? [b, a] : [a, b];   // US order unless the first number can't be a month
+    const d = new Date(yr(m[3]), mo - 1, da);
+    if (mo <= 12 && da <= 31 && d.getDate() === da && ok(d)) return fmtD(d);
+  }
+  const mn = "(" + MONTHS.join("|") + ")[a-z]*\\.?";
+  m = text.match(new RegExp("\\b" + mn + "\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})?", "i")) ;
+  if (m) { const d = new Date(yr(m[3]), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()), +m[2]); if (ok(d)) return fmtD(d); }
+  m = text.match(new RegExp("\\b(\\d{1,2})\\s+" + mn + ",?\\s*(\\d{4})?", "i"));
+  if (m) { const d = new Date(yr(m[3]), MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()), +m[1]); if (ok(d)) return fmtD(d); }
+  return null;
 }
 function finish(out) {
   out.tax = +out.tax.toFixed(2); out.tip = +out.tip.toFixed(2); out.total = +(+out.total).toFixed(2);
@@ -327,10 +367,11 @@ async function buildWidget() {
     const tx = b.addText(label); tx.font = Font.semiboldSystemFont(12); tx.textColor = Color.white(); tx.lineLimit = 1;
     return b;
   };
+  const showNames = (readJSON(SETTINGS) || {}).widgetNames !== false;
   const splitRow = (parent, s) => {
     const r = parent.addStack(); r.layoutVertically();
     const n = r.addText(s.d); n.font = Font.semiboldSystemFont(13); n.textColor = Color.white(); n.lineLimit = 1;
-    const m = r.addText(withWho(s) + " · " + ago(s.t)); m.font = Font.systemFont(11); m.textColor = MUTED; m.lineLimit = 1;
+    const m = r.addText((showNames ? withWho(s) + " · " : "") + ago(s.t)); m.font = Font.systemFont(11); m.textColor = MUTED; m.lineLimit = 1;
   };
   const avatars = (parent, people) => {
     const r = parent.addStack(); r.centerAlignContent();
@@ -378,7 +419,7 @@ async function buildWidget() {
   const big = fam === "large" || fam === "extraLarge";
   if (!splits.length) { const e = right.addText("Nothing yet — scan your first receipt"); e.font = Font.systemFont(12); e.textColor = MUTED; }
   splits.slice(0, big ? 6 : 3).forEach(s => { splitRow(right, s); right.addSpacer(big ? 9 : 5); });
-  if (big && recent.length) {
+  if (big && recent.length && showNames) {
     w.addSpacer(12);
     const ft = w.addText("SPLIT WITH"); ft.font = Font.semiboldSystemFont(10); ft.textColor = MUTED;
     w.addSpacer(6);
@@ -394,9 +435,7 @@ if (config.runsInWidget) {
 }
 
 // ─────────────────────────── APP ───────────────────────────
-const SETTINGS = fm.joinPath(fm.documentsDirectory(), "splitreceipt-settings.json");
-const PHOTO = fm.joinPath(fm.documentsDirectory(), "splitreceipt-photo.txt");
-const settings = Object.assign({ clip: true }, readJSON(SETTINGS) || {});
+const settings = Object.assign({ clip: true, attach: true, widgetNames: true }, readJSON(SETTINGS) || {});
 const MARK = "---SPLITRECEIPT-IMAGE---";
 const sleep = ms => new Promise(r => Timer.schedule(ms, false, r));
 
@@ -415,7 +454,10 @@ const foundMsg = r => !r.items.length ? "Couldn't find prices — add the items 
 let data = null, loadErr = "";
 if (Keychain.contains(KC_SW)) {
   try { data = await loadData(); }
-  catch (e) { data = readJSON(CACHE); if (data) data.offline = true; loadErr = String(e.message || e); }
+  catch (e) {
+    if (e.auth) loadErr = "Your Splitwise key stopped working. Connect again.";
+    else { data = readJSON(CACHE); if (data) data.offline = true; loadErr = String(e.message || e); }
+  }
 }
 
 // What did we get launched with?
@@ -423,18 +465,27 @@ let receipt = null, notice = "", photo = "", ocrText = "";
 let incoming = null;
 if (args.shortcutParameter) incoming = splitScan(args.shortcutParameter);
 else if (q.source === "clip") {
-  if (settings.clip) incoming = splitScan(Pasteboard.paste() || "");
+  if (settings.clip) {
+    // only accept what the shortcut put there: never parse an unrelated clipboard (it could be a password)
+    const raw = Pasteboard.paste() || "";
+    if (raw.indexOf(MARK) >= 0) incoming = splitScan(raw);
+    else notice = "The scan didn't come through. Try scanning again.";
+  }
   else notice = "Reading scans from the clipboard is off (Settings).";
 }
 if (incoming) {
   ocrText = incoming.text;
   if (incoming.b64.length > 100) { photo = incoming.b64; fm.writeString(PHOTO, photo); }
-  if (ocrText.trim()) { receipt = parseReceipt(ocrText); notice = foundMsg(receipt); }
+  if (ocrText.trim()) { receipt = parseReceipt(ocrText); receipt.date = receiptDate(ocrText); notice = foundMsg(receipt); }
   else notice = "No text came back from the scan.";
 }
+// The draft (and its photo) is restored automatically, so going to the shortcut and back,
+// "Enter manually", or an accidental close never loses what was entered.
 let draft = readJSON(STATE);
-if (draft && Date.now() - (draft.at || 0) > 3 * 864e5) draft = null;
-if (draft && !receipt && fm.fileExists(PHOTO) && draft.hasPhoto) photo = fm.readString(PHOTO);
+if (draft && Date.now() - (draft.at || 0) > 12 * 36e5) { draft = null; fm.fileExists(STATE) && fm.remove(STATE); }
+if (incoming && !photo && fm.fileExists(PHOTO)) fm.remove(PHOTO);              // a new scan replaces the old photo
+if (draft && !incoming && draft.hasPhoto && fm.fileExists(PHOTO)) photo = fm.readString(PHOTO);
+if (draft && !incoming && draft.ocr) ocrText = draft.ocr;
 
 const boot = {
   data, loadErr, receipt, notice, ocr: ocrText, draft, settings,
@@ -565,7 +616,13 @@ input:focus,textarea:focus{border-color:var(--acc)}
 /* photo viewer: content starts below Scriptable's buttons; Back is a big pill at the bottom */
 #viewer{position:fixed;inset:0;background:#000;z-index:30;display:none;flex-direction:column}
 #viewer .stage{flex:1;overflow:hidden;position:relative;margin-top:calc(env(safe-area-inset-top) + 58px);touch-action:none}
-#viewer img{position:absolute;left:0;top:0;width:100%;transform-origin:0 0}
+#viewer img{position:absolute;left:0;top:0;width:100%;transform-origin:0 0;-webkit-user-select:auto;user-select:auto;-webkit-touch-callout:default}
+.chosen{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chip{display:flex;align-items:center;gap:6px;background:var(--chip);border-radius:20px;padding:4px 10px 4px 4px;font-size:14px;font-weight:600}
+.chip .av{width:28px;height:28px;margin:0;font-size:10px;outline:0}
+.addp{border:1.5px dashed var(--line);background:none;color:var(--acc2);border-radius:20px;padding:8px 14px;font-weight:600;font-size:14px;min-height:38px}
+#pick .people{flex-wrap:wrap;overflow:visible;max-height:52vh;overflow-y:auto;gap:4px 2px}
+.newbtn{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:14px;padding:6px 12px;font-size:13px;font-weight:600;margin-top:12px}
 #viewer .txt{flex:1;overflow:auto;margin-top:calc(env(safe-area-inset-top) + 58px);padding:16px;color:#e8eee9;font:14px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;-webkit-user-select:text;user-select:text}
 #viewer .vbar{display:flex;gap:10px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:#000}
 #viewer .vbar button{flex:1;border:0;border-radius:16px;padding:14px;font-weight:700;background:rgba(255,255,255,.16);color:#fff;min-height:50px}
@@ -610,26 +667,27 @@ input:focus,textarea:focus{border-color:var(--acc)}
   <button class="big main" onclick="scan()"><span class="ic">📷</span><span>Scan receipt<br><small>Camera or Photos</small></span></button>
   <button class="big" onclick="manual()"><span class="ic">✍️</span><span>Add manually<br><small>Type items or a total</small></span></button>
  </div>
+ <button class="newbtn hide" id="newBtn" onclick="newSplit()">＋ New split (clear this one)</button>
 </div>
 
 <div class="resume hide" id="resume"><div><b>Pick up where you left off?</b><span id="resumeTxt"></span></div><button class="pill" onclick="discardDraft()">Discard</button><button class="pill go" onclick="resumeDraft()">Resume</button></div>
 
 <div class="card hide" id="photoCard">
  <div class="lbl">Receipt</div>
- <div class="photo"><img id="thumb" onclick="viewPhoto()"><div class="t"><b id="photoMsg">Check the items against the photo</b>Tap a name or price below to fix it.</div></div>
- <div class="row2"><button class="pill" id="viewBtn" onclick="viewPhoto()">🔍 View photo</button><button class="pill" id="textBtn" onclick="openViewer('text')">Aa Scanned text</button></div>
+ <div class="photo"><img id="thumb" onclick="viewPhoto()"><div class="t"><b id="photoMsg">Check the items against the photo</b>Tap a name or price below to fix it. In the photo, press and hold text to copy it.</div></div>
+ <div class="row2"><button class="pill" id="viewBtn" onclick="viewPhoto()">🔍 View photo · select text</button></div>
 </div>
 
 <div class="card">
  <div class="lbl">Details</div>
  <input id="desc" placeholder="What was it for?" oninput="changed()">
  <div class="grid"><select id="group" onchange="pickGroup()"><option value="0">No group</option></select><input id="cur" maxlength="3" style="text-transform:uppercase;text-align:center" oninput="calc()"></div>
+ <div style="margin-top:10px"><input id="date" type="date" onchange="calc()"></div>
 </div>
 
 <div class="card">
- <div class="lbl">Split with <a onclick="clearPeople()">Just me</a></div>
- <input id="q" placeholder="Search friends" oninput="renderPeople()" style="margin-bottom:10px">
- <div class="people" id="people"></div>
+ <div class="lbl">Split with</div>
+ <div class="chosen" id="chosen"></div>
 </div>
 
 <div class="card" id="itemsCard">
@@ -666,15 +724,26 @@ input:focus,textarea:focus{border-color:var(--acc)}
 <div class="sheet-bg" id="revBg" onclick="closeSheets()"></div>
 <div class="sheet" id="rev"><div class="grab"></div><h2 id="shTitle"></h2><div class="s" id="shSub"></div><div id="shList"></div><button class="btn wide" style="margin-top:14px" onclick="send()">Add to Splitwise</button></div>
 
+<!-- people picker: the full friend list only shows while picking -->
+<div class="sheet" id="pick"><div class="grab"></div>
+ <h2>Split with</h2><div class="s">Only the people you pick stay on screen.</div>
+ <input id="q" placeholder="Search friends" oninput="renderPeople()" style="margin-bottom:10px">
+ <div class="people" id="people"></div>
+ <div class="row2"><button class="pill" onclick="clearPeople()">Just me</button><button class="pill go" onclick="closeSheets()">Done</button></div>
+</div>
+
 <!-- settings -->
 <div class="sheet" id="settings"><div class="grab"></div>
  <h2>Settings</h2>
  <div class="acct"><div class="av" id="acAv"></div><div><b id="acName"></b><div class="mini" id="acMail" style="margin:2px 0 0"></div></div></div>
  <div class="sec">Scanning</div>
- <button class="set" onclick="act('install')"><span class="ic">⤓</span><span>Install / update the Scan Receipt shortcut<small>Adds Camera, Photos and Enter manually</small></span></button>
+ <button class="set" onclick="act('install')"><span class="ic">⤓</span><span>Install / update the Scan Receipt shortcut<small>Adds Camera, Photos and Enter manually. If nothing opens, tap Scan Receipt.shortcut in Files → Downloads.</small></span></button>
  <button class="set" onclick="toggleClip()"><span class="ic">📋</span><span>Read scans from the clipboard<small>Needed by the classic shortcut. Turn off to never touch the clipboard.</small></span><span class="sw" id="clipSw"></span></button>
  <button class="set" onclick="act('iosSettings')"><span class="ic">🔒</span><span>Paste permission in iOS Settings<small>Scriptable → Paste from Other Apps: Ask, Deny or Allow</small></span></button>
  <button class="set" onclick="act('paste')"><span class="ic">📄</span><span>Paste receipt text…<small>Use text you copied from anywhere</small></span></button>
+ <button class="set" onclick="toggleSet('attach')"><span class="ic">📎</span><span>Attach receipt photo to Splitwise<small>Uploads the photo with the expense</small></span><span class="sw" id="sw_attach"></span></button>
+ <div class="sec">Privacy</div>
+ <button class="set" onclick="toggleSet('widgetNames')"><span class="ic">👤</span><span>Show names on the widget<small>Off: the widget shows only what and when</small></span><span class="sw" id="sw_widgetNames"></span></button>
  <div class="sec">Account & data</div>
  <button class="set" onclick="act('refresh')"><span class="ic">↻</span><span>Refresh friends & groups</span></button>
  <button class="set danger" id="rsData" onclick="confirmReset('data',this)"><span class="ic">🧹</span><span class="tx">Clear saved app data<small>Drafts, photo and cached friends. Your key stays.</small></span></button>
@@ -685,8 +754,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 <!-- photo / text viewer -->
 <div id="viewer">
  <div class="stage" id="stage"><img id="big"></div>
- <div class="txt hide" id="vtext"></div>
- <div class="vbar"><button id="vPhoto" class="on" onclick="viewTab('photo')">Photo</button><button id="vText" onclick="viewTab('text')">Text</button><button class="back" onclick="closeViewer()">← Back</button></div>
+  <div class="vbar"><button class="back" onclick="closeViewer()">← Back</button></div>
 </div>
 
 <div class="done" id="done"><div class="ck">✓</div><h2>Added to Splitwise</h2><p id="doneSub"></p><p id="doneCheck" style="font-size:14px;margin-top:-14px"></p>
@@ -725,6 +793,7 @@ window.keyPasted=function(k){$("key").value=k||"";if(!k)toast("Clipboard is empt
 window.connectFailed=function(m){$("kgo").disabled=false;$("kgo").textContent="Connect";$("kerr").textContent=m};
 
 /* ───────── boot / reset ───────── */
+var sending=false;
 window.start=function(data,opts){
  opts=opts||{};
  P=data.people;G=data.groups;ME=data.me.id;
@@ -734,50 +803,50 @@ window.start=function(data,opts){
  $("acAv").setAttribute("style",avStyle(ME));$("acAv").textContent=avTxt(ME);$("acName").textContent=data.me.full||data.me.name;$("acMail").textContent=data.me.email||"";
  $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(g){return"<option value='"+g.id+"'>"+esc(g.name)+"</option>"}).join("");
  resetForm(data.me.cur);
- if(opts.draft&&!opts.receipt)offerDraft(opts.draft);
- if(opts.draft&&opts.receipt)applyDraft(opts.draft,true);
+ if(opts.draft)applyDraft(opts.draft,!!opts.receipt);
  if(opts.receipt)loadReceipt(opts.receipt);
+ if(opts.draft&&opts.draft.ocr&&!opts.receipt)setOcr(opts.draft.ocr);
  if(opts.photo)setPhoto(opts.photo);
  if(opts.manual)setTimeout(manual,300);
  if(opts.notice)setTimeout(function(){toast(opts.notice,3200)},400);
  if(data.offline)setTimeout(function(){toast("Offline — using saved friends",3000)},600);
 };
-function resetForm(cur){sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);show("resume",false);setMode("items");renderPeople();renderItems()}
-function newSplit(){$("done").style.display="none";resetForm($("cur").value);act("clearDraft");window.scrollTo(0,0)}
+function today(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function resetForm(cur){$("date").value=today();ocrText="";sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);show("resume",false);setMode("items");renderPeople();renderItems()}
+function newSplit(){$("done").style.display="none";resetForm($("cur").value);show("newBtn",false);act("clearDraft");window.scrollTo(0,0)}
 
 /* ───────── drafts (autosaved, so an accidental close loses nothing) ───────── */
-function state(){return{sel:sel,items:items,desc:$("desc").value,group:$("group").value,payer:$("payer").value,cur:$("cur").value,mode:mode,tax:$("tax").value,tip:$("tip").value,even:$("evenAmt").value,paid:paidAmt,ocrTotal:ocrTotal,ocrTip:ocrTip,hasPhoto:hasPhoto}}
-var saveT=null;function changed(){clearTimeout(saveT);saveT=setTimeout(function(){if(items.length||sel.length>1||$("desc").value||$("evenAmt").value)act("draft",state())},700)}
+function state(){return{ocr:ocrText,date:$("date").value,sel:sel,items:items,desc:$("desc").value,group:$("group").value,payer:$("payer").value,cur:$("cur").value,mode:mode,tax:$("tax").value,tip:$("tip").value,even:$("evenAmt").value,paid:paidAmt,ocrTotal:ocrTotal,ocrTip:ocrTip,hasPhoto:hasPhoto}}
+var saveT=null;function changed(){var has=items.length||sel.length>1||$("desc").value||$("evenAmt").value||hasPhoto;show("newBtn",!!has);clearTimeout(saveT);saveT=setTimeout(function(){if(has)act("draft",state())},500)}
 var pendingDraft=null;
 function offerDraft(d){if(!((d.items||[]).length||(d.sel||[]).length>1||d.desc||d.even)){act('clearDraft');return}pendingDraft=d;var n=(d.items||[]).length;$("resumeTxt").textContent=(d.desc||"Untitled split")+" · "+(n?n+" item"+(n>1?"s":""):"no items")+" · "+((d.sel||[]).length)+" people";show("resume",true)}
 function resumeDraft(){if(pendingDraft)applyDraft(pendingDraft,false);show("resume",false);if(pendingDraft&&pendingDraft.hasPhoto)act("loadPhoto");pendingDraft=null}
 function discardDraft(){pendingDraft=null;show("resume",false);act("clearDraft")}
 function applyDraft(d,peopleOnly){
  sel=(d.sel||[ME]).filter(function(id){return id===ME||P.some(function(p){return p.id===id})});meFirst();
- $("desc").value=d.desc||"";$("group").value=d.group||"0";$("cur").value=d.cur||$("cur").value;
+ $("desc").value=d.desc||"";$("group").value=d.group||"0";$("cur").value=d.cur||$("cur").value;if(d.date)$("date").value=d.date;
  if(!peopleOnly){items=(d.items||[]).map(normItem);$("tax").value=d.tax||"";$("tip").value=d.tip||"";$("evenAmt").value=d.even||"";paidAmt=d.paid||{};ocrTotal=d.ocrTotal||0;ocrTip=d.ocrTip||0;setMode(d.mode||"items")}
  renderPeople();if(d.payer)$("payer").value=d.payer;payerChanged();renderItems();
 }
 
 /* ───────── receipt / photo ───────── */
 function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||it.units.length!==q))it.units=mkUnits(it);return it}
-window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;if(!$("desc").value&&r.store)$("desc").value=r.store.replace(/\b\w/g,function(c){return c.toUpperCase()}).replace(/\B\w+/g,function(w){return w.toLowerCase()});$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);show("textBtn",!!ocrText);changed()};
+window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;if(r.date)$("date").value=r.date;if(!$("desc").value&&r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("");$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
 window.clearPhoto=function(){hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
 window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
-window.setOcr=function(t){ocrText=t||"";show("textBtn",!!ocrText)};
+window.setOcr=function(t){ocrText=t||""};
 function scan(){act("scan",state())}
 function manual(){show("resume",false);setMode("items");if(!items.length)addItem();else document.getElementById("itemsCard").scrollIntoView({behavior:"smooth"})}
-function viewPhoto(){if(hasPhoto)act("view");else openViewer("text")}
+function viewPhoto(){if(hasPhoto)act("view")}
 /* in-page viewer (used when the native Quick Look viewer is unavailable) */
 var Z={s:1,x:0,y:0};
 function applyZ(){$("big").style.transform="translate("+Z.x+"px,"+Z.y+"px) scale("+Z.s+")"}
-window.openViewer=function(tab){$("viewer").style.display="flex";$("vtext").textContent=ocrText||"No scanned text.";Z={s:1,x:0,y:0};applyZ();viewTab(tab||(hasPhoto?"photo":"text"))};
-function viewTab(t){$("vPhoto").className=t==="photo"?"on":"";$("vText").className=t==="text"?"on":"";show("stage",t==="photo");show("vtext",t==="text");if(!hasPhoto)show("vPhoto",false)}
+window.openViewer=function(){$("viewer").style.display="flex";Z={s:1,x:0,y:0};applyZ()};
 function closeViewer(){$("viewer").style.display="none"}
 (function(){var st=null,lastTap=0;var el=function(){return $("stage")};
  document.addEventListener("touchstart",function(e){if(!e.target.closest||!e.target.closest("#stage"))return;var t=e.touches;
   if(t.length===2){st={d:Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY),s:Z.s,cx:(t[0].clientX+t[1].clientX)/2,cy:(t[0].clientY+t[1].clientY)/2,x:Z.x,y:Z.y}}
-  else if(t.length===1){var now=Date.now();if(now-lastTap<300){var r=el().getBoundingClientRect(),px=t[0].clientX-r.left,py=t[0].clientY-r.top;if(Z.s>1.1)Z={s:1,x:0,y:0};else{Z.s=2.5;Z.x=px-(px-Z.x)*2.5;Z.y=py-(py-Z.y)*2.5}applyZ();st=null}else st={px:t[0].clientX,py:t[0].clientY,x:Z.x,y:Z.y,s:Z.s,one:1};lastTap=now}
+  else if(t.length===1){var now=Date.now();if(now-lastTap<300){var r=el().getBoundingClientRect(),px=t[0].clientX-r.left,py=t[0].clientY-r.top;if(Z.s>1.1)Z={s:1,x:0,y:0};else{Z.s=2.5;Z.x=px-(px-Z.x)*2.5;Z.y=py-(py-Z.y)*2.5}applyZ();st=null;e.preventDefault()}else st=Z.s>1.05?{px:t[0].clientX,py:t[0].clientY,x:Z.x,y:Z.y,s:Z.s,one:1}:null;lastTap=now;return}
   e.preventDefault()},{passive:false});
  document.addEventListener("touchmove",function(e){if(!st)return;var t=e.touches;
   if(t.length===2&&st.d){var r=el().getBoundingClientRect(),d=Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY),s=Math.min(6,Math.max(1,st.s*d/st.d)),cx=st.cx-r.left,cy=st.cy-r.top;Z.s=s;Z.x=cx-(cx-st.x)*s/st.s;Z.y=cy-(cy-st.y)*s/st.s}
@@ -788,13 +857,15 @@ function closeViewer(){$("viewer").style.display="none"}
 
 /* ───────── people ───────── */
 function pickGroup(){var g=G.filter(function(g){return g.id==$("group").value})[0];if(g){sel=g.members.filter(function(id){return P.some(function(p){return p.id===id})});if(sel.indexOf(ME)<0)sel.unshift(ME);meFirst();items.forEach(function(i){i.who=sel.slice();i.units=i.byUnit?mkUnits(i):null})}renderPeople();renderItems()}
-function clearPeople(){sel=[ME];items.forEach(function(i){i.who=[ME];if(i.units)i.units=mkUnits(i)});renderPeople();renderItems()}
-function tog(id){if(id===ME)return;var k=sel.indexOf(id);if(k>=0){sel.splice(k,1);items.forEach(function(i){i.who=i.who.filter(function(w){return w!==id});if(i.units)i.units=i.units.map(function(u){return u.filter(function(w){return w!==id})})})}else{sel.push(id);items.forEach(function(i){if(i.who.length===sel.length-1)i.who.push(id)})}meFirst();renderPeople();renderItems()}
+function clearPeople(){sel=[ME];paidAmt={};items.forEach(function(i){i.who=[ME];if(i.units)i.units=mkUnits(i)});renderPeople();renderItems()}
+function openPick(){$("q").value="";renderPeople();$("pick").classList.add("show");$("revBg").classList.add("show")}
+function tog(id){if(id===ME)return;var k=sel.indexOf(id);if(k>=0){sel.splice(k,1);delete paidAmt[id];items.forEach(function(i){i.who=i.who.filter(function(w){return w!==id});if(i.units)i.units=i.units.map(function(u){return u.filter(function(w){return w!==id})})})}else{sel.push(id);items.forEach(function(i){if(i.who.length===sel.length-1)i.who.push(id)})}meFirst();renderPeople();renderItems()}
 function renderPeople(){
  var q=$("q").value.trim().toLowerCase();
  var list=[ME].concat(sel.filter(function(id){return id!==ME}));
  P.forEach(function(p){if(list.indexOf(p.id)<0)list.push(p.id)});
  if(q)list=list.filter(function(id){return id===ME||pp(id).name.toLowerCase().indexOf(q)>=0});
+ $("chosen").innerHTML=sel.map(function(id){return"<span class='chip'><span class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</span>"+esc(first(id))+"</span>"}).join("")+"<button class='addp' onclick='openPick()'>＋ "+(sel.length>1?"Edit":"Add people")+" ▾</button>";
  $("people").innerHTML=list.map(function(id){var p=pp(id),on=sel.indexOf(id)>=0;return"<button class='p "+(on?"on":"")+(id===ME?" me":"")+"' onclick='tog("+id+")'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div>"+esc(id===ME?"You":p.name.split(" ")[0])+"<span class='r'>"+(id===ME?"":p.recent?"RECENT":"")+"</span></button>"}).join("");
  var cur=$("payer").value;
  $("payer").innerHTML=sel.map(function(id){return"<option value='"+id+"'>"+esc(id===ME?"You":pp(id).name)+"</option>"}).join("")+(sel.length>1?"<option value='multi'>Multiple people…</option>":"");
@@ -819,6 +890,7 @@ function renderItems(){
    "<input class='pr' type='number' inputmode='decimal' value='"+(it.price||"")+"' placeholder='0.00' oninput='items["+i+"].price=parseFloat(this.value)||0;calc()'><button class='del' onclick='items.splice("+i+",1);renderItems()' aria-label='Remove'>×</button></div>";
   if(it.byUnit){h+="<div class='who'>"+qb+"</div><div class='units'>"+it.units.map(function(u,k){return"<div class='unit'>#"+(k+1)+" · "+money(it.price/it.qty)+"<div class='who'>"+sel.map(function(id){return avBtn(u.indexOf(id)>=0,id,"tu("+i+","+k+","+id+")")}).join("")+"</div></div>"}).join("")+"</div>"}
   else{h+="<div class='who'>"+qb+(sel.length>1?"<button class='w all "+(all?"on":"")+"' onclick='allOf("+i+")'>All</button>":"")+sel.map(function(id){return avBtn(it.who.indexOf(id)>=0,id,"tw("+i+","+id+")")}).join("")+"</div>"}
+  if(it.qty>1&&it.price)h+="<div class='mini' style='margin:6px 0 0'>"+money(it.price)+" for "+it.qty+" · "+money(it.price/it.qty)+" each</div>";
   if(it.qty>1&&sel.length>1)h+="<div class='who'><button class='unitbtn' onclick='byUnit("+i+")'>"+(it.byUnit?"Share all "+it.qty+" together":"Split the "+it.qty+" by person →")+"</button></div>";
   return h+"</div>"}).join("");
  calc();
@@ -855,37 +927,45 @@ function calc(){
  if(mode==="items"&&un)warns.push(un+" item"+(un>1?"s aren't":" isn't")+" assigned to anyone");
  var onReceipt=r2(c.sub+(parseFloat($("tax").value)||0)+ocrTip);if(mode==="items"&&ocrTotal&&Math.abs(ocrTotal-onReceipt)>0.01)warns.push("The receipt says "+money(ocrTotal)+" but items + tax come to "+money(onReceipt)+".");
  $("warn").innerHTML=warns.map(esc).join("<br>");show("warn",warns.length>0);
+ var cur=($("cur").value||"").trim(),curBad=!/^[A-Za-z]{3}$/.test(cur);if(curBad)warns.push("Currency should be a 3-letter code like USD or INR.");
+ var g=G.filter(function(g){return g.id==$("group").value})[0],out=g?sel.filter(function(id){return g.members.indexOf(id)<0}):[];
+ if(out.length)warns.push(out.map(first).join(", ")+(out.length>1?" aren't":" isn't")+" in "+g.name+". Pick No group or remove them.");
+ if(c.total<0)warns.push("The total can't be negative.");
+ $("warn").innerHTML=warns.map(esc).join("<br>");show("warn",warns.length>0);
  var left=r2(c.total-c.paidSum),paidBad=c.multi&&Math.abs(left)>0.005;
  if(c.multi&&$("paidLeft"))$("paidLeft").textContent=paidBad?(left>0?money(left)+" still to assign":money(-left)+" too much"):"✓ Adds up to "+money(c.total);
- $("go").disabled=!c.total||sel.length<2||(mode==="items"&&un>0)||paidBad;
- $("go").textContent=sel.length<2?"Pick a friend":!c.total?"Add items":paidBad?"Fix who paid":"Review";
+ $("go").disabled=sending||c.total<=0||sel.length<2||(mode==="items"&&un>0)||paidBad||curBad||out.length>0;
+ $("go").textContent=sending?"Adding…":sel.length<2?"Pick a friend":c.total<=0?"Add items":paidBad?"Fix who paid":(curBad||out.length)?"Fix the warning":"Review";
  changed();
 }
 
 /* ───────── review & send ───────── */
-function closeSheets(){["rev","settings"].forEach(function(id){$(id).classList.remove("show")});$("revBg").classList.remove("show");disarm()}
+function closeSheets(){["rev","settings","pick"].forEach(function(id){$(id).classList.remove("show")});$("revBg").classList.remove("show");disarm()}
 function review(){var c=compute();last=c;
  $("shTitle").textContent=$("desc").value||"Receipt split";
  $("shSub").textContent=money(c.total)+" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"");
  $("shList").innerHTML=sel.map(function(id){var net=r2((c.paid[id]||0)-(c.owed[id]||0));return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(id===ME?"You":pp(id).name)+"<br><small>share "+money(c.owed[id]||0)+(c.paid[id]?" · paid "+money(c.paid[id]):"")+"</small></span><b style='color:"+(Math.abs(net)<0.005?"var(--mute)":net>0?"var(--acc2)":"var(--neg)")+"'>"+(Math.abs(net)<0.005?"settled":(net>0?"gets back ":"owes ")+money(Math.abs(net)))+"</b></div>"}).join("");
  $("rev").classList.add("show");$("revBg").classList.add("show")}
-function send(){var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i){return(i.qty>1?i.qty+"× ":"")+i.name+" "+i.price.toFixed(2)+" ("+(i.byUnit?i.units.map(function(u){return u.map(first).join("+")||"-"}).join(" / "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
+function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?i.units.map(function(u){return u.map(first).join("+")||"-"}).join(" / "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
  if(mode==="items"){var tx=parseFloat($("tax").value)||0,tp=parseFloat($("tip").value)||0;if(tx)details+="\nTax "+tx.toFixed(2);if(tp)details+="\nTip "+tp.toFixed(2)}
  closeSheets();$("go").disabled=true;$("go").textContent="Adding…";
- act("submit",{desc:$("desc").value||"Receipt split",cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details+"\n— via SplitReceipt"})}
-window.sent=function(ok,msg){if(ok){$("doneSub").textContent=msg;$("doneCheck").textContent="Checking Splitwise…";$("doneCheck").style.color="";$("undoBtn").disabled=false;$("undoBtn").textContent="↩︎ Undo";document.querySelector(".done h2").textContent="Added to Splitwise";document.querySelector(".done .ck").textContent="✓";$("done").style.display="flex"}else{toast(msg,4000);calc()}};
+ act("submit",{hasPhoto:hasPhoto,date:$("date").value,desc:$("desc").value.trim()||"Receipt split",cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details+"\n— via SplitReceipt"})}
+window.sent=function(ok,msg){sending=false;if(ok){$("doneSub").textContent=msg;$("doneCheck").textContent="Checking Splitwise…";$("doneCheck").style.color="";$("undoBtn").disabled=false;$("undoBtn").textContent="↩︎ Undo";document.querySelector(".done h2").textContent="Added to Splitwise";document.querySelector(".done .ck").textContent="✓";$("done").style.display="flex"}else{toast(msg+" Your split is saved, so you can try again.",5000);calc()}};
 window.verified=function(ok,msg){var e=$("doneCheck");e.textContent=msg;e.style.color=ok?"var(--acc2)":"var(--neg)"};
 window.undone=function(ok,msg){var b=$("undoBtn");b.textContent=msg;if(ok){document.querySelector(".done h2").textContent="Expense removed";document.querySelector(".done .ck").textContent="↩︎"}else b.disabled=false};
 function openSW(){act("open");show("webBtn",true)}
 
 /* ───────── settings ───────── */
-function openSettings(){$("clipSw").className="sw"+(settings.clip?" on":"");$("settings").classList.add("show");$("revBg").classList.add("show")}
+function syncSw(){$("clipSw").className="sw"+(settings.clip?" on":"");["attach","widgetNames"].forEach(function(k){$("sw_"+k).className="sw"+(settings[k]!==false?" on":"")})}
+function toggleSet(k){settings[k]=settings[k]===false;syncSw();var o={};o[k]=settings[k];act("setting",o)}
+function openSettings(){syncSw();$("settings").classList.add("show");$("revBg").classList.add("show")}
 function toggleClip(){settings.clip=!settings.clip;$("clipSw").className="sw"+(settings.clip?" on":"");act("setting",{clip:settings.clip});toast(settings.clip?"Scans can use the clipboard":"Clipboard won't be read")}
 function disarm(){[["rsData","Clear saved app data"],["rsKey","Disconnect Splitwise"]].forEach(function(a){var b=$(a[0]);if(b.dataset.armed){b.dataset.armed="";b.querySelector(".tx").firstChild.textContent=a[1]}})}
 function confirmReset(what,b){if(!b.dataset.armed){disarm();b.dataset.armed="1";b.querySelector(".tx").firstChild.textContent="Tap again to confirm";return}act("reset",{what:what})}
 
 /* boot */
-if(D.data)start(D.data,{draft:D.draft,receipt:D.receipt,notice:D.notice,manual:D.manual});else showConnect(D.loadErr);
+if(D.data)start(D.data,{draft:D.draft,receipt:D.receipt,notice:D.notice,manual:D.manual});
+else if(D.notice)setTimeout(function(){toast(D.notice,3200)},400);else showConnect(D.loadErr);
 </script></body></html>`;
 
 // ─────────────────────────── NATIVE LOOP ───────────────────────────
@@ -928,14 +1008,19 @@ while (open) {
       break;
     }
     case "draft": writeJSON(STATE, { ...d, at: Date.now() }); break;
-    case "clearDraft": dropFiles(STATE, PHOTO); break;
+    case "clearDraft": dropFiles(STATE, PHOTO); photo = ""; break;
     case "loadPhoto": if (fm.fileExists(PHOTO)) await js("setPhoto(" + J(fm.readString(PHOTO)) + ")"); break;
     case "view": {
       // Native Quick Look: pinch-zoom, Live Text selection and its own Done button.
+      // A file path gets iOS's file previewer, which has Live Text: select and copy text right on the photo.
       let shown = false;
       try {
         const b64 = photo || (fm.fileExists(PHOTO) ? fm.readString(PHOTO) : "");
-        if (b64) { await QuickLook.present(Image.fromData(Data.fromBase64String(b64)), true); shown = true; }
+        if (b64) {
+          const tmp = FileManager.local().joinPath(FileManager.local().temporaryDirectory(), "Receipt.jpg");
+          FileManager.local().write(tmp, Data.fromBase64String(b64));
+          await QuickLook.present(tmp, true); shown = true;
+        }
       } catch (e) { shown = false; }
       if (!shown) await js("openViewer('photo')");
       break;
@@ -944,7 +1029,7 @@ while (open) {
     case "paste": {
       const s = splitScan(Pasteboard.paste() || "");
       if (!s.text.trim()) { await js(`toast("Clipboard is empty")`); break; }
-      const r = parseReceipt(s.text);
+      const r = parseReceipt(s.text); r.date = receiptDate(s.text);
       if (s.b64.length > 100) { photo = s.b64; fm.writeString(PHOTO, photo); await js("setPhoto(" + J(photo) + ")"); }
       else { photo = ""; dropFiles(PHOTO); await js("clearPhoto()"); }
       await js("closeSheets();setOcr(" + J(s.text) + ");loadReceipt(" + J(r) + ");toast(" + J(foundMsg(r)) + ",3200)");
@@ -958,7 +1043,7 @@ while (open) {
       catch (e) { await js("toast(" + J("Couldn't refresh: " + (e.message || e)) + ")"); }
       break;
     case "reset":
-      dropFiles(CACHE, STATE, PHOTO, SETTINGS); photo = "";
+      dropFiles(CACHE, STATE, PHOTO, SETTINGS); photo = ""; Object.assign(settings, { clip: true, attach: true, widgetNames: true });
       if (d.what === "key") { Keychain.remove(KC_SW); data = null; await js("showConnect();toast('Disconnected from Splitwise')"); }
       else {
         try { data = await loadData(); } catch (e) {}
@@ -977,14 +1062,25 @@ while (open) {
       const paid = d.paid;
       const ids = Object.keys(d.owed).map(Number).filter(id => d.owed[id] > 0 || paid[id] > 0);
       const body = { cost: d.total.toFixed(2), description: d.desc, details: d.details, currency_code: d.cur, group_id: d.group || 0, split_equally: false };
+      if (d.date) body.date = d.date + "T12:00:00Z";
       ids.forEach((id, i) => {
         body[`users__${i}__user_id`] = id;
         body[`users__${i}__paid_share`] = (paid[id] || 0).toFixed(2);
         body[`users__${i}__owed_share`] = (d.owed[id] || 0).toFixed(2);
       });
       try {
-        const res = await sw("create_expense", body);
+        // attach the receipt photo (skipped when off in Settings, missing, or over ~5 MB)
+        let file = null, attach = "";
+        if (settings.attach && d.hasPhoto && photo && photo.length < 6.8e6) file = Data.fromBase64String(photo);
+        let res;
+        if (file) {
+          try { res = await swMultipart("create_expense", body, file); attach = "ok"; }
+          catch (e) { if (/Splitwise 40[13]/.test(String(e.message))) throw e; res = null; }   // retry without the photo
+        }
+        if (!res) { res = await sw("create_expense", body); if (file) attach = "retry"; }
         if (res.errors && Object.keys(res.errors).length) throw new Error(J(res.errors));
+        const newId = res.expenses && res.expenses[0] && res.expenses[0].id;
+        if (attach === "retry" && newId) { try { await swMultipart("update_expense/" + newId, {}, file); attach = "ok"; } catch (e) { attach = "failed"; } }
         dropFiles(STATE, PHOTO);
         lastId = res.expenses && res.expenses[0] && res.expenses[0].id;
         const others = ids.filter(id => id !== data.me.id).length;
@@ -992,7 +1088,9 @@ while (open) {
         try {
           const e = (await sw("get_expense/" + lastId)).expense;
           const ok = e && !e.deleted_at && Math.abs(parseFloat(e.cost) - d.total) < 0.005 && e.users.length === ids.length;
-          await js(`verified(${ok}, ${J(ok ? "✓ Verified in Splitwise (#" + lastId + ")" : "Posted, but Splitwise shows different details")})`);
+          const hasReceipt = !!(e && e.receipt && e.receipt.original);
+          const note = !file ? "" : hasReceipt ? " · 📎 receipt attached" : " · posted without the photo";
+          await js(`verified(${ok}, ${J((ok ? "✓ Verified in Splitwise (#" + lastId + ")" : "Posted, but Splitwise shows different details") + note)})`);
         } catch (e) { await js(`verified(false, "Posted, but couldn't re-check it")`); }
       } catch (e) { await js(`sent(false, ${J("Couldn't add: " + (e.message || e))})`); }
       break;
