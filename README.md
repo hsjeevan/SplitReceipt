@@ -19,8 +19,11 @@ Scan a receipt on your iPhone, choose who had what, and post the split to [Split
 - **Store name.** Read from the receipt: the line above the street address, a "shopping at …" footer, or a line that names a café, market and so on.
 - **Several payers.** Choose *Paid by → Multiple people…* and enter what each person paid. The amounts must add up to the total before you can post.
 - **Review, post, check, undo.** After posting, the expense is read back from Splitwise to confirm it's there, and you can undo it in one tap. *Open Splitwise* opens the Splitwise app (`splitwise://`), or the website if the app isn't installed.
-- **Settings (⚙︎).** Refresh friends, clear saved app data, or reset your API key.
-- **Home-screen widget, with no money shown.** It has a one-tap Scan button, your splits this month, recent splits (what, with whom, when) and the people you split with most.
+- **Quantities.** Lines like `2 Masala Dosa` or `Naan x3` become an item with a ×2/×3 stepper, and you can split the units between different people.
+- **Safe photo viewer.** View the scanned photo (pinch to zoom, select text) or the raw scanned text without ever landing on a button that closes the app.
+- **Drafts.** Your split is saved as you go, so an accidental close can be resumed next time.
+- **Settings (⚙︎).** Install the shortcut, turn clipboard reading off, paste receipt text, refresh friends, clear app data or disconnect Splitwise. Resets return you to the start screen.
+- **Home-screen widget, with no money shown.** Tapping it opens the app; the medium and large sizes have **Scan** and **Add manually** buttons. It shows your splits this month, recent splits (what, with whom, when) and the people you split with most.
 
 ## Setup
 
@@ -32,10 +35,10 @@ Scan a receipt on your iPhone, choose who had what, and post the split to [Split
    - `Text`: `[Extracted Text]`, a new line, `---SPLITRECEIPT-IMAGE---`, a new line, `[Base64 Encoded]`
    - `Copy [Text] to Clipboard`
    - `Open URLs`: `scriptable:///run/SplitReceipt?source=clip`
-3. **Get a Splitwise API key.** Go to <https://secure.splitwise.com/apps>, register an app, and copy the API key. The script asks for it the first time it runs and keeps it in the iOS Keychain. To reset the key, run `scriptable:///run/SplitReceipt?reset=1`.
+3. **Connect Splitwise.** On first run the app walks you through it: open Splitwise Apps, register an app with any name, copy its API key and paste it in. The key is checked with Splitwise and kept in the iOS Keychain. Disconnect any time from Settings.
 4. **Optional widget.** Add a Scriptable widget to your home screen and set its script to SplitReceipt.
 
-The first time you scan, iOS asks whether Scriptable may paste from Shortcuts. Tap **Allow Paste**, or set Scriptable to always allow it under *Settings → Apps → Scriptable → Paste from Other Apps*.
+The shortcut menu offers **Camera**, **Photos** and **Enter manually**. Scans are handed over through the clipboard, so iOS asks whether Scriptable may paste. Tap **Allow Paste**, or set it under *Settings → Apps → Scriptable → Paste from Other Apps*. You can switch clipboard reading off in the app's Settings.
 
 ## Privacy
 
