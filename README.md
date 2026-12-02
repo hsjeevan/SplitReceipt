@@ -25,7 +25,7 @@ Scan a receipt on your iPhone, choose who had what, and post the split to [Split
 ## Setup
 
 1. **Install [Scriptable](https://apps.apple.com/app/scriptable/id1405459188)** and add `SplitReceipt.js` as a script named `SplitReceipt`. You can copy it into the Scriptable folder in iCloud Drive or paste it into a new script.
-2. **Import the shortcut.** Open [`shortcut/Scan Receipt.shortcut`](shortcut/) on your iPhone. Its name must stay **Scan Receipt**. Or build it yourself:
+2. **Import the shortcut.** In SplitReceipt tap ⚙︎ → *Install / update the Scan Receipt shortcut*, or open [`shortcut/Scan Receipt.shortcut`](shortcut/) on your iPhone. Its name must stay **Scan Receipt**. Or build it yourself:
    - `Choose from Menu`: *Camera* → `Take Photo`, *Photos* → `Select Photos`
    - `Extract Text from [Menu Result]`
    - `Resize [Menu Result]` to width 1100 → `Convert` to JPEG (quality 0.55, don't keep metadata) → `Base64 Encode`

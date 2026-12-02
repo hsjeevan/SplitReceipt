@@ -21,6 +21,9 @@ const KC_SW = "splitreceipt_splitwise_key";
 const SHORTCUT = "Scan Receipt";
 const NAME = Script.name();
 const SCAN_URL = "shortcuts://run-shortcut?name=" + encodeURIComponent(SHORTCUT);
+// Import (or update) the companion Shortcut straight from the repo.
+const SHORTCUT_FILE = "https://raw.githubusercontent.com/hsjeevan/SplitReceipt/main/shortcut/Scan%20Receipt.shortcut";
+const INSTALL_URL = "shortcuts://import-shortcut?url=" + encodeURIComponent(SHORTCUT_FILE) + "&name=" + encodeURIComponent(SHORTCUT);
 const OPEN_URL = "scriptable:///run/" + encodeURIComponent(NAME);
 const fm = FileManager.local();
 const CACHE = fm.joinPath(fm.documentsDirectory(), "splitreceipt-cache.json");
@@ -516,6 +519,7 @@ input:focus{border-color:var(--acc)}
 <div id="settings" onclick="if(event.target===this)closeSettings()"><div class="pane">
  <div style="font-weight:700;font-size:18px">Settings</div>
  <div style="color:var(--mute);font-size:13px;margin-top:4px">Signed in to Splitwise as <span id="meName"></span></div>
+ <button onclick="act('install')">⤓ Install / update the Scan Receipt shortcut</button>
  <button onclick="act('refresh')">↻ Refresh friends & groups</button>
  <button class="danger" id="rsData" onclick="confirmReset('data',this)">Clear saved app data</button>
  <button class="danger" id="rsKey" onclick="confirmReset('key',this)">Reset Splitwise API key</button>
@@ -773,6 +777,8 @@ while (open) {
     await js(`closeSettings();toast("Saved data cleared")`);
     continue;
   }
+
+  if (msg.a === "install") { Safari.open(INSTALL_URL); continue; }
 
   if (msg.a === "refresh") {
     try { await loadData(); await js(`closeSettings();toast("Friends & groups refreshed. Reopen to see changes.")`); }
