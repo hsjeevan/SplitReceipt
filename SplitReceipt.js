@@ -617,7 +617,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 <div class="card hide" id="photoCard">
  <div class="lbl">Receipt</div>
  <div class="photo"><img id="thumb" onclick="viewPhoto()"><div class="t"><b id="photoMsg">Check the items against the photo</b>Tap a name or price below to fix it.</div></div>
- <div class="row2"><button class="pill" onclick="viewPhoto()">🔍 View photo</button><button class="pill" id="textBtn" onclick="openViewer('text')">Aa Scanned text</button></div>
+ <div class="row2"><button class="pill" id="viewBtn" onclick="viewPhoto()">🔍 View photo</button><button class="pill" id="textBtn" onclick="openViewer('text')">Aa Scanned text</button></div>
 </div>
 
 <div class="card">
@@ -691,6 +691,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 
 <div class="done" id="done"><div class="ck">✓</div><h2>Added to Splitwise</h2><p id="doneSub"></p><p id="doneCheck" style="font-size:14px;margin-top:-14px"></p>
  <button class="btn" onclick="openSW()">Open Splitwise</button>
+ <button class="pill hide" id="webBtn" onclick="act('openweb')">Open splitwise.com instead</button>
  <button class="pill" id="undoBtn" onclick="this.disabled=true;this.textContent='Undoing…';act('undo')">↩︎ Undo</button>
  <button class="pill" onclick="newSplit()">Start another split</button></div>
 <div class="toast" id="toast"></div>
@@ -741,14 +742,14 @@ window.start=function(data,opts){
  if(opts.notice)setTimeout(function(){toast(opts.notice,3200)},400);
  if(data.offline)setTimeout(function(){toast("Offline — using saved friends",3000)},600);
 };
-function resetForm(cur){sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;show("photoCard",false);show("resume",false);setMode("items");renderPeople();renderItems()}
+function resetForm(cur){sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);show("resume",false);setMode("items");renderPeople();renderItems()}
 function newSplit(){$("done").style.display="none";resetForm($("cur").value);act("clearDraft");window.scrollTo(0,0)}
 
 /* ───────── drafts (autosaved, so an accidental close loses nothing) ───────── */
 function state(){return{sel:sel,items:items,desc:$("desc").value,group:$("group").value,payer:$("payer").value,cur:$("cur").value,mode:mode,tax:$("tax").value,tip:$("tip").value,even:$("evenAmt").value,paid:paidAmt,ocrTotal:ocrTotal,ocrTip:ocrTip,hasPhoto:hasPhoto}}
 var saveT=null;function changed(){clearTimeout(saveT);saveT=setTimeout(function(){if(items.length||sel.length>1||$("desc").value||$("evenAmt").value)act("draft",state())},700)}
 var pendingDraft=null;
-function offerDraft(d){pendingDraft=d;var n=(d.items||[]).length;$("resumeTxt").textContent=(d.desc||"Untitled split")+" · "+(n?n+" item"+(n>1?"s":""):"no items")+" · "+((d.sel||[]).length)+" people";show("resume",true)}
+function offerDraft(d){if(!((d.items||[]).length||(d.sel||[]).length>1||d.desc||d.even)){act('clearDraft');return}pendingDraft=d;var n=(d.items||[]).length;$("resumeTxt").textContent=(d.desc||"Untitled split")+" · "+(n?n+" item"+(n>1?"s":""):"no items")+" · "+((d.sel||[]).length)+" people";show("resume",true)}
 function resumeDraft(){if(pendingDraft)applyDraft(pendingDraft,false);show("resume",false);if(pendingDraft&&pendingDraft.hasPhoto)act("loadPhoto");pendingDraft=null}
 function discardDraft(){pendingDraft=null;show("resume",false);act("clearDraft")}
 function applyDraft(d,peopleOnly){
@@ -760,8 +761,9 @@ function applyDraft(d,peopleOnly){
 
 /* ───────── receipt / photo ───────── */
 function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||it.units.length!==q))it.units=mkUnits(it);return it}
-window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;if(!$("desc").value&&r.store)$("desc").value=r.store.replace(/\b\w/g,function(c){return c.toUpperCase()}).replace(/\B\w+/g,function(w){return w.toLowerCase()});$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);show("textBtn",!!ocrText);changed()};
-window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);$("thumb").style.display=""};
+window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;if(!$("desc").value&&r.store)$("desc").value=r.store.replace(/\b\w/g,function(c){return c.toUpperCase()}).replace(/\B\w+/g,function(w){return w.toLowerCase()});$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);show("textBtn",!!ocrText);changed()};
+window.clearPhoto=function(){hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
+window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
 window.setOcr=function(t){ocrText=t||"";show("textBtn",!!ocrText)};
 function scan(){act("scan",state())}
 function manual(){show("resume",false);setMode("items");if(!items.length)addItem();else document.getElementById("itemsCard").scrollIntoView({behavior:"smooth"})}
@@ -874,7 +876,7 @@ function send(){var c=last,details=mode==="items"?items.filter(function(i){retur
 window.sent=function(ok,msg){if(ok){$("doneSub").textContent=msg;$("doneCheck").textContent="Checking Splitwise…";$("doneCheck").style.color="";$("undoBtn").disabled=false;$("undoBtn").textContent="↩︎ Undo";document.querySelector(".done h2").textContent="Added to Splitwise";document.querySelector(".done .ck").textContent="✓";$("done").style.display="flex"}else{toast(msg,4000);calc()}};
 window.verified=function(ok,msg){var e=$("doneCheck");e.textContent=msg;e.style.color=ok?"var(--acc2)":"var(--neg)"};
 window.undone=function(ok,msg){var b=$("undoBtn");b.textContent=msg;if(ok){document.querySelector(".done h2").textContent="Expense removed";document.querySelector(".done .ck").textContent="↩︎"}else b.disabled=false};
-function openSW(){var left=false,h=function(){left=true};document.addEventListener("visibilitychange",h);window.addEventListener("blur",h);window.addEventListener("pagehide",h);act("open");setTimeout(function(){if(!left&&!document.hidden)act("openweb")},1800)}
+function openSW(){act("open");show("webBtn",true)}
 
 /* ───────── settings ───────── */
 function openSettings(){$("clipSw").className="sw"+(settings.clip?" on":"");$("settings").classList.add("show");$("revBg").classList.add("show")}
@@ -944,6 +946,7 @@ while (open) {
       if (!s.text.trim()) { await js(`toast("Clipboard is empty")`); break; }
       const r = parseReceipt(s.text);
       if (s.b64.length > 100) { photo = s.b64; fm.writeString(PHOTO, photo); await js("setPhoto(" + J(photo) + ")"); }
+      else { photo = ""; dropFiles(PHOTO); await js("clearPhoto()"); }
       await js("closeSheets();setOcr(" + J(s.text) + ");loadReceipt(" + J(r) + ");toast(" + J(foundMsg(r)) + ",3200)");
       break;
     }
