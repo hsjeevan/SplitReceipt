@@ -26,8 +26,7 @@ You need an iPhone, the free [Scriptable](https://apps.apple.com/app/scriptable/
 3. **Install the shortcut.** In the app tap **⚙︎ → Install / update the Scan Receipt shortcut**.
    - If Add Shortcut doesn't open, go to **Files → Downloads** and tap `Scan Receipt.shortcut`.
    - The shortcut must be named **Scan Receipt**.
-4. **Allow paste (recommended).** Go to *iOS Settings → Apps → Scriptable → Paste from Other Apps → Allow*, so you aren't asked on every scan.
-5. **Optional widget.** Add a Scriptable widget to the Home Screen and set its script to **SplitReceipt**.
+4. **Optional widget.** Add a Scriptable widget to the Home Screen and set its script to **SplitReceipt**.
 
 Then tap **Scan receipt**, pick people, check the items and tap **Review → Add to Splitwise**.
 
@@ -45,8 +44,8 @@ Then tap **Scan receipt**, pick people, check the items and tap **Review → Add
 | **Split** | By item or evenly, with tax and tip shared in proportion. You choose a group, who paid, or several payers. |
 | **Post** | The receipt photo is attached to the expense and the result is checked against Splitwise. **Undo** is one tap. |
 | **Drafts** | Saved as you go (photo included) and restored automatically for 12 hours. |
-| **Privacy** | *Split with* shows only the people you picked. The widget never shows money and can hide names. |
-| **Settings ⚙︎** | Shortcut install, clipboard on/off, photo upload on/off, widget names, paste receipt text, refresh, clear data, disconnect. |
+| **Privacy** | Scans go straight from the shortcut to the script, never through the clipboard. *Split with* shows only the people you picked. The widget never shows money and can hide names. |
+| **Settings ⚙︎** | Shortcut install, old clipboard hand-off on/off, photo upload on/off, widget names, paste receipt text, refresh, clear data, disconnect. |
 
 ---
 
@@ -108,12 +107,12 @@ Everything needed to install, change or verify the project without guessing.
 |---|---|
 | `scriptable:///run/SplitReceipt` | Open the app. The draft is restored. |
 | `scriptable:///run/SplitReceipt?mode=manual` | Open with focus on adding items. |
-| `scriptable:///run/SplitReceipt?source=clip` | Read a scan from the clipboard (used by the shortcut). |
+| `scriptable:///run/SplitReceipt?source=clip` | Read a scan from the clipboard (old shortcut only; the clipboard is wiped after reading). |
 | `shortcuts://run-shortcut?name=Scan%20Receipt` | Start a scan. |
 
 ### Scan hand-off format
 
-The shortcut copies one text value to the clipboard and opens `?source=clip`:
+The shortcut passes one text value to Scriptable's **Run Script** action (script `SplitReceipt`, Input Type Text). The script receives it as `args.shortcutParameter` and opens its UI in the app. Nothing touches the clipboard.
 
 ```
 <recognised text>
@@ -121,8 +120,8 @@ The shortcut copies one text value to the clipboard and opens `?source=clip`:
 <base64 JPEG, about 1100 px wide, quality 0.55, no metadata>
 ```
 
-- **Marker required.** The app ignores the clipboard unless the marker line is present, so it never parses unrelated clipboard text.
-- **Shortcut parameter.** The same string, or `{text, image}`, can also be passed as the Run Script action's `args.shortcutParameter`.
+- **Parameter shapes.** The string, a one-item array of it, or `{text, image}` are all accepted.
+- **Old clipboard shortcut.** Still accepted while the setting is on: the app reads the clipboard only when the marker line is present, then wipes it. The first scan that arrives as a parameter turns the setting off.
 
 ### Shortcut, if you build it by hand
 
@@ -133,8 +132,8 @@ The shortcut copies one text value to the clipboard and opens `?source=clip`:
 2. `Extract Text from [Menu Result]`
 3. `Resize [Menu Result]` to width 1100 → `Convert` to JPEG (quality 0.55, metadata off) → `Base64 Encode` (line breaks: None)
 4. `Text`: `[Extracted Text]`, a new line, `---SPLITRECEIPT-IMAGE---`, a new line, `[Base64 Encoded]`
-5. `Copy [Text] to Clipboard`
-6. `Open URLs`: `scriptable:///run/SplitReceipt?source=clip`
+5. Scriptable `Run Script`: saved script **SplitReceipt**, Input Type **Text**, item `[Text]`, *Open When Run* on.
+   - Its workflow identifier is `dk.simonbs.Scriptable.UnifiedRunScriptIntent`, with parameters `savedScript.identifier = "SplitReceipt"`, `inputType = "text"` and `text` = a token string for the Text output.
 
 ### Rebuilding the signed shortcut (macOS)
 

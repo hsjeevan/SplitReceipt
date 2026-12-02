@@ -449,6 +449,7 @@ const sleep = ms => new Promise(r => Timer.schedule(ms, false, r));
 // A scan arrives as "<ocr text>\n---SPLITRECEIPT-IMAGE---\n<base64 jpeg>", either as the
 // Run Script parameter (no clipboard involved) or, for the classic shortcut, via the clipboard.
 function splitScan(raw) {
+  if (Array.isArray(raw)) raw = raw.length === 1 ? raw[0] : raw.join("\n");   // Shortcuts may wrap the value in a list
   if (raw && typeof raw === "object") return { text: String(raw.text || ""), b64: String(raw.image || "").replace(/\s/g, "") };
   raw = String(raw || "");
   const i = raw.indexOf(MARK);
@@ -470,12 +471,16 @@ if (Keychain.contains(KC_SW)) {
 // What did we get launched with?
 let receipt = null, notice = "", photo = "", ocrText = "";
 let incoming = null;
-if (args.shortcutParameter) incoming = splitScan(args.shortcutParameter);
+if (args.shortcutParameter) {
+  // the scan came straight from the shortcut's Run Script action: nothing touched the clipboard
+  incoming = splitScan(args.shortcutParameter);
+  if (settings.clip) { settings.clip = false; writeJSON(SETTINGS, settings); }   // the new shortcut is in use
+}
 else if (q.source === "clip") {
   if (settings.clip) {
     // only accept what the shortcut put there: never parse an unrelated clipboard (it could be a password)
     const raw = Pasteboard.paste() || "";
-    if (raw.indexOf(MARK) >= 0) incoming = splitScan(raw);
+    if (raw.indexOf(MARK) >= 0) { incoming = splitScan(raw); Pasteboard.copy(""); }   // wipe the scan off the clipboard at once
     else notice = "The scan didn't come through. Try scanning again.";
   }
   else notice = "Reading scans from the clipboard is off (Settings).";
@@ -747,7 +752,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
  <div class="acct"><div class="av" id="acAv"></div><div><b id="acName"></b><div class="mini" id="acMail" style="margin:2px 0 0"></div></div></div>
  <div class="sec">Scanning</div>
  <button class="set" onclick="act('install')"><span class="ic">⤓</span><span>Install / update the Scan Receipt shortcut<small>Adds Camera, Photos and Enter manually. If nothing opens, tap Scan Receipt.shortcut in Files → Downloads.</small></span></button>
- <button class="set" onclick="toggleClip()"><span class="ic">📋</span><span>Read scans from the clipboard<small>Needed by the classic shortcut. Turn off to never touch the clipboard.</small></span><span class="sw" id="clipSw"></span></button>
+ <button class="set" onclick="toggleClip()"><span class="ic">📋</span><span>Accept scans from the old clipboard shortcut<small>The current shortcut hands scans over directly. Turns off by itself once it's used.</small></span><span class="sw" id="clipSw"></span></button>
  <button class="set" onclick="act('iosSettings')"><span class="ic">🔒</span><span>Paste permission in iOS Settings<small>Scriptable → Paste from Other Apps: Ask, Deny or Allow</small></span></button>
  <button class="set" onclick="act('paste')"><span class="ic">📄</span><span>Paste receipt text…<small>Use text you copied from anywhere</small></span></button>
  <button class="set" onclick="toggleSet('attach')"><span class="ic">📎</span><span>Attach receipt photo to Splitwise<small>Uploads the photo with the expense</small></span><span class="sw" id="sw_attach"></span></button>
