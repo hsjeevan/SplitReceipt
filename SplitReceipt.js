@@ -75,6 +75,14 @@ async function loadData() {
       recent: u.id !== me.id && !!last[u.id],
     })),
     groups: groups.map(g => ({ id: g.id, name: g.name, members: g.members.map(m => m.id) })),
+    // recent splits for the widget: what and with whom, never amounts
+    splits: expenses.filter(e => !e.deleted_at && !e.payment).slice(0, 8).map(e => ({
+      d: e.description || "Expense",
+      t: Date.parse(e.date || e.created_at) || 0,
+      who: (e.users || []).map(u => u.user || {}).filter(u => u.id && u.id !== me.id).map(u => u.first_name).filter(Boolean),
+    })),
+    month: expenses.filter(e => !e.deleted_at && !e.payment && new Date(e.date || e.created_at).getMonth() === new Date().getMonth()
+      && new Date(e.date || e.created_at).getFullYear() === new Date().getFullYear()).length,
     at: Date.now(),
   };
   writeJSON(CACHE, data);
@@ -142,7 +150,7 @@ function parseReceipt(text) {
   });
 
   const out = { items: [], tax: 0, tip: 0, total: 0, store: "", checked: false };
-  out.store = (lines.find(l => /[a-z]{3}/i.test(l) && !NOISE.test(l) && !PRICE_LINE.test(l) && !/invoice|receipt/i.test(l)) || "").slice(0, 40);
+  out.store = storeName(lines);
 
   // 3. find the summary block: sub + extras (tax, tip, round-off) = total, as consecutive prices
   // collect every candidate; prefer one whose preceding prices add up to the subtotal, then the latest one
@@ -215,6 +223,33 @@ function parseReceipt(text) {
   return finish(out);
 }
 
+// Store name: "shopping at X" footer > a line naming a venue (cafe, market…) > the line above the street address > first sensible line
+const ADDRESS = /^(\d{1,6}(?:st|nd|rd|th)?[A-Z]?\s+.*?\b(st|street|rd|road|ave|avenue|blvd|boulevard|pkwy|parkway|dr|drive|ln|lane|ct|court|way|hwy|highway|plaza|pl|sq|cir|ter|trl)\b\.?|po box\b)|\b\d{6}\b\s*$|\b(street|road|avenue|boulevard|blvd|parkway|pkwy|drive|highway)\.?$/i;
+const VENUE = /\b(cafe|café|restaurant|kitchen|grill|bar|bistro|diner|bakery|pizza|pizzeria|market|mart|bazaar|store|ramen|sushi|tacos?|bbq|deli|coffee|tea house|bhavan|vilas|sweets)\b/i;
+const NOT_NAME = /^(tax invoice|invoice|receipt|holdings|customer|guest|order|table|server|cashier|clerk|dine in|walk in|take ?out|pick-?up|g pay|apple pay|pay|visa|discover|mastercard|amex|debit|credit|welcome|thank)/i;
+function cleanStore(l) {
+  return l.replace(/^(we?l?n?come|come)\s+to\s+/i, "").replace(/\s+-\s+[\w .]+$/, "").replace(/[!.,:;]+$/, "").trim().slice(0, 40);
+}
+function okName(l) {
+  const letters = (l.match(/[a-z]/gi) || []).length;
+  return letters >= 4 && !/^\d+\s/.test(l) && letters > (l.match(/\d/g) || []).length * 2 && !/[!?]$/.test(l) && !NOT_NAME.test(l) &&
+    !NOISE.test(l) && !ADDRESS.test(l) && !PRICE_LINE.test(l) && !LABEL.test(l);
+}
+function storeName(lines) {
+  for (const l of lines) {
+    const m = l.match(/(?:shopping|dining|eating)\s+at\s+([A-Za-z][\w'’ &.-]{2,30}?)[!.]*$/i);
+    if (m && !/^us\b/i.test(m[1])) return cleanStore(m[1]);
+  }
+  const top = lines.slice(0, 15);
+  const venue = top.find(l => VENUE.test(l) && okName(cleanStore(l)));
+  if (venue) return cleanStore(venue);
+  const a = top.findIndex(l => ADDRESS.test(l));
+  const byCustomer = i => lines.slice(Math.max(0, i - 2), i).some(l => /customer|bill to|sold to|ship to|name/i.test(l));   // never the buyer's own name
+  for (let i = a - 1; i >= 0; i--) if (okName(cleanStore(lines[i])) && !byCustomer(i)) return cleanStore(lines[i]);
+  const first = top.find((l, i) => okName(cleanStore(l)) && !byCustomer(i));
+  return first ? cleanStore(first) : "";
+}
+
 function tidy(n) {
   n = n.replace(/^\d{1,2}\s*[xX@]?\s+/, "").replace(/[.\-:$=]+$/, "").replace(/\s{2,}/g, " ").trim();
   if (n === n.toUpperCase()) n = n.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
@@ -244,6 +279,7 @@ async function buildWidget() {
   w.setPadding(14, 14, 14, 14);
   w.url = SCAN_URL;
   w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
+  const MUTED = new Color("#8fb8ab");
 
   const head = w.addStack(); head.centerAlignContent();
   const ic = head.addImage(SFSymbol.named("doc.text.viewfinder").image);
@@ -258,19 +294,11 @@ async function buildWidget() {
     w.url = OPEN_URL;
     return w;
   }
-  const cur = data.me.cur;
-  const owed = data.people.filter(p => p.bal > 0).reduce((s, p) => s + p.bal, 0);
-  const owe = -data.people.filter(p => p.bal < 0).reduce((s, p) => s + p.bal, 0);
-
-  const summary = (parent, big) => {
-    const s = parent.addStack(); s.layoutVertically();
-    const l1 = s.addText("You're owed"); l1.font = Font.mediumSystemFont(11); l1.textColor = new Color("#8fb8ab");
-    const v1 = s.addText(fmt(owed, cur)); v1.font = Font.boldRoundedSystemFont(big ? 26 : 22);
-    v1.textColor = new Color("#1cc29f"); v1.minimumScaleFactor = 0.6; v1.lineLimit = 1;
-    s.addSpacer(4);
-    const l2 = s.addText("You owe " + fmt(owe, cur)); l2.font = Font.mediumSystemFont(12);
-    l2.textColor = owe > 0 ? new Color("#ff8a7a") : new Color("#8fb8ab"); l2.lineLimit = 1;
+  const ago = ts => {
+    const d = Math.floor((Date.now() - ts) / 864e5);
+    return d <= 0 ? "today" : d === 1 ? "yesterday" : d < 7 ? d + "d ago" : d < 35 ? Math.floor(d / 7) + "w ago" : new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" });
   };
+  const withWho = s => s.who.length ? "with " + (s.who.length > 2 ? s.who.slice(0, 2).join(", ") + " +" + (s.who.length - 2) : s.who.join(" & ")) : "just you";
   const button = (parent, label, symbol, url, primary) => {
     const b = parent.addStack(); b.centerAlignContent();
     b.setPadding(7, 10, 7, 10); b.cornerRadius = 12;
@@ -281,24 +309,38 @@ async function buildWidget() {
     const tx = b.addText(label); tx.font = Font.semiboldSystemFont(12); tx.textColor = Color.white(); tx.lineLimit = 1;
     return b;
   };
-  const friendRow = (parent, p, i) => {
-    const r = parent.addStack(); r.centerAlignContent();
-    const dot = r.addStack(); dot.size = new Size(22, 22); dot.cornerRadius = 11;
-    dot.backgroundColor = new Color(COLORS[(i + 1) % COLORS.length]); dot.centerAlignContent();
-    const inl = dot.addText(p.name.split(" ").map(x => x[0]).join("").slice(0, 2).toUpperCase());
-    inl.font = Font.boldSystemFont(9); inl.textColor = Color.white();
-    r.addSpacer(8);
-    const n = r.addText(p.name.split(" ")[0]); n.font = Font.mediumSystemFont(13); n.textColor = Color.white(); n.lineLimit = 1;
-    r.addSpacer();
-    const v = r.addText(p.bal === 0 ? "settled" : (p.bal > 0 ? "+" : "−") + fmt(Math.abs(p.bal), cur));
-    v.font = Font.semiboldRoundedSystemFont(12); v.lineLimit = 1;
-    v.textColor = p.bal > 0 ? new Color("#1cc29f") : p.bal < 0 ? new Color("#ff8a7a") : new Color("#8fb8ab");
+  const splitRow = (parent, s) => {
+    const r = parent.addStack(); r.layoutVertically();
+    const n = r.addText(s.d); n.font = Font.semiboldSystemFont(13); n.textColor = Color.white(); n.lineLimit = 1;
+    const m = r.addText(withWho(s) + " · " + ago(s.t)); m.font = Font.systemFont(11); m.textColor = MUTED; m.lineLimit = 1;
   };
-  const recent = data.people.slice(1);
+  const avatars = (parent, people) => {
+    const r = parent.addStack(); r.centerAlignContent();
+    people.forEach((p, i) => {
+      const col = r.addStack(); col.layoutVertically(); col.centerAlignContent();
+      const dot = col.addStack(); dot.size = new Size(30, 30); dot.cornerRadius = 15; dot.centerAlignContent();
+      dot.backgroundColor = new Color(COLORS[(i + 1) % COLORS.length]);
+      const inl = dot.addText(p.name.split(" ").map(x => x[0]).join("").slice(0, 2).toUpperCase());
+      inl.font = Font.boldSystemFont(11); inl.textColor = Color.white();
+      col.addSpacer(3);
+      const nm = col.addText(p.name.split(" ")[0]); nm.font = Font.systemFont(10); nm.textColor = MUTED; nm.lineLimit = 1;
+      r.addSpacer(10);
+    });
+  };
+  const splits = data.splits || [];
+  const recent = data.people.slice(1).filter(p => p.recent);
+  const stat = parent => {
+    const s = parent.addStack(); s.layoutVertically();
+    const v = s.addText(String(data.month || 0)); v.font = Font.boldRoundedSystemFont(30); v.textColor = new Color("#1cc29f");
+    const l = s.addText((data.month === 1 ? "split" : "splits") + " this month"); l.font = Font.mediumSystemFont(11); l.textColor = MUTED;
+  };
 
   if (fam === "small") {
     w.addSpacer();
-    summary(w, false);
+    if (splits[0]) {
+      const l = w.addText("LAST SPLIT"); l.font = Font.semiboldSystemFont(9); l.textColor = MUTED;
+      w.addSpacer(2); splitRow(w, splits[0]);
+    } else stat(w);
     w.addSpacer();
     const b = w.addStack(); b.addSpacer(); button(b, "Scan", "camera.fill", SCAN_URL, true); b.addSpacer();
     return w;
@@ -306,21 +348,23 @@ async function buildWidget() {
   w.addSpacer(10);
   const body = w.addStack();
   const left = body.addStack(); left.layoutVertically();
-  summary(left, true);
+  stat(left);
   left.addSpacer();
   button(left, "Scan receipt", "camera.fill", SCAN_URL, true);
   left.addSpacer(6);
   button(left, "Split manually", "square.and.pencil", OPEN_URL, false);
   body.addSpacer(14);
   const right = body.addStack(); right.layoutVertically();
-  const rt = right.addText("RECENT"); rt.font = Font.semiboldSystemFont(10); rt.textColor = new Color("#8fb8ab");
+  const rt = right.addText("RECENT SPLITS"); rt.font = Font.semiboldSystemFont(10); rt.textColor = MUTED;
   right.addSpacer(6);
-  const n = fam === "large" || fam === "extraLarge" ? 10 : 3;
-  recent.slice(0, n).forEach((p, i) => { friendRow(right, p, i); right.addSpacer(fam === "medium" ? 6 : 9); });
-  if (fam === "large" || fam === "extraLarge") {
-    w.addSpacer();
-    const f = w.addText("Updated " + new Date(data.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
-    f.font = Font.systemFont(10); f.textColor = new Color("#8fb8ab");
+  const big = fam === "large" || fam === "extraLarge";
+  if (!splits.length) { const e = right.addText("Nothing yet — scan your first receipt"); e.font = Font.systemFont(12); e.textColor = MUTED; }
+  splits.slice(0, big ? 6 : 3).forEach(s => { splitRow(right, s); right.addSpacer(big ? 9 : 5); });
+  if (big && recent.length) {
+    w.addSpacer(12);
+    const ft = w.addText("SPLIT WITH"); ft.font = Font.semiboldSystemFont(10); ft.textColor = MUTED;
+    w.addSpacer(6);
+    avatars(w, recent.slice(0, 6));
   }
   return w;
 }
@@ -358,12 +402,22 @@ catch (e) {
 // Restore what the user had set up before jumping to the Shortcut, and pull OCR text from the clipboard.
 let saved = readJSON(STATE);
 if (saved && Date.now() - saved.at > 30 * 60 * 1000) saved = null;
-let receipt = null, notice = "";
+let receipt = null, notice = "", photo = null;
+// The Shortcut puts the OCR text in the clipboard, then a marker, then the photo as base64 JPEG.
+function splitClip(raw) {
+  const i = raw.indexOf("---SPLITRECEIPT-IMAGE---");
+  if (i < 0) return { text: raw, photo: null };
+  const b64 = raw.slice(i + 24).replace(/\s/g, "");
+  return { text: raw.slice(0, i), photo: b64.length > 100 ? "data:image/jpeg;base64," + b64 : null };
+}
+const foundMsg = r => !r.items.length ? "Couldn't find prices. Add items manually."
+  : "Found " + r.items.length + " item" + (r.items.length > 1 ? "s" : "") + (r.checked ? " · ✓ they add up to the receipt" : " · check them against the photo");
 if (q.source === "clip") {
-  const text = Pasteboard.paste() || "";
-  if (text.trim()) {
-    receipt = parseReceipt(text);
-    notice = receipt.items.length ? "Found " + receipt.items.length + " items" : "Couldn't find prices. Add items manually.";
+  const clip = splitClip(Pasteboard.paste() || "");
+  photo = clip.photo;
+  if (clip.text.trim()) {
+    receipt = parseReceipt(clip.text);
+    notice = foundMsg(receipt);
   } else notice = "No text came back from the Shortcut";
 } else saved = null; // fresh launch → fresh form
 
@@ -445,11 +499,31 @@ input:focus{border-color:var(--acc)}
 .done h2{margin:18px 0 6px;font-size:26px}
 .done p{color:var(--mute);margin:0 0 26px}
 .toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 60px);transform:translate(-50%,-20px);opacity:0;pointer-events:none;background:#101a16;color:#fff;padding:11px 18px;border-radius:14px;font-size:14px;font-weight:600;transition:.3s;z-index:9;max-width:90%;text-align:center}
+.gear{margin-left:auto;background:rgba(255,255,255,.14);border:0;color:#fff;width:34px;height:34px;border-radius:17px;font-size:17px}
+.top{display:flex;align-items:center}
+#zoomer{position:fixed;inset:0;background:#000;z-index:30;overflow:auto;display:none;-webkit-overflow-scrolling:touch}
+#zoomer img{width:100%;display:block;transition:width .2s}
+#zoomer.big img{width:230%}
+#zoomer .x{position:fixed;top:calc(env(safe-area-inset-top) + 12px);right:14px;z-index:31;background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:18px;padding:8px 14px;font-weight:600}
+#zoomer .hint{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 14px);left:0;right:0;text-align:center;color:#bbb;font-size:13px}
+.paid{display:flex;align-items:center;gap:10px;margin-top:8px}.paid .nm{flex:1}.paid input{width:110px;text-align:right}
+.danger{background:#3a1715!important;color:#ff8a7a!important}
 .toast.show{transform:translate(-50%,0);opacity:1}
+#settings{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:25;display:none;align-items:flex-end}
+#settings .pane{background:var(--card,#fff);width:100%;border-radius:22px 22px 0 0;padding:20px 18px calc(env(safe-area-inset-bottom) + 20px)}
+#settings button{width:100%;margin-top:10px;padding:14px;border-radius:14px;border:0;font-size:16px;font-weight:600;background:rgba(127,127,127,.15);color:inherit}
 </style></head><body>
+<div id="settings" onclick="if(event.target===this)closeSettings()"><div class="pane">
+ <div style="font-weight:700;font-size:18px">Settings</div>
+ <div style="color:var(--mute);font-size:13px;margin-top:4px">Signed in to Splitwise as <span id="meName"></span></div>
+ <button onclick="act('refresh')">↻ Refresh friends & groups</button>
+ <button class="danger" id="rsData" onclick="confirmReset('data',this)">Clear saved app data</button>
+ <button class="danger" id="rsKey" onclick="confirmReset('key',this)">Reset Splitwise API key</button>
+ <button onclick="closeSettings()">Close</button>
+</div></div>
 
 <div class="hero">
- <div class="top"><h1>Split Receipt</h1></div>
+ <div class="top"><h1>Split Receipt</h1><button class="gear" onclick="openSettings()" aria-label="Settings">⚙︎</button></div>
  <div class="amt" id="heroAmt">$0.00</div>
  <div class="meta" id="heroMeta">Scan a receipt to get started</div>
 </div>
@@ -458,6 +532,14 @@ input:focus{border-color:var(--acc)}
  <button class="sbtn main" onclick="scan()">📷 Scan receipt</button>
  <button class="sbtn" onclick="act('paste')">📋 Paste text</button>
 </div>
+
+<div class="card" id="photoCard" style="display:none">
+ <div class="lbl">Receipt photo <a onclick="zoom()">Full screen</a></div>
+ <img id="photo" onclick="zoom()" style="width:100%;max-height:230px;object-fit:cover;object-position:top;border-radius:12px;display:block">
+ <div style="color:var(--mute);font-size:12px;margin-top:8px">Compare with the items below. Tap any name or price to fix it.</div>
+</div>
+
+<div id="zoomer" ondblclick="this.classList.toggle('big')"><button class="x" onclick="unzoom()">Done</button><img id="zimg"><div class="hint">Double-tap to zoom · scroll to move around</div></div>
 
 <div class="card">
  <div class="lbl">Details</div>
@@ -470,7 +552,8 @@ input:focus{border-color:var(--acc)}
  <input id="q" placeholder="Search friends" oninput="renderPeople()" style="margin-bottom:12px">
  <div class="people" id="people"></div>
  <div class="lbl" style="margin-top:14px">Paid by</div>
- <select id="payer" onchange="calc()"></select>
+ <select id="payer" onchange="payerChanged()"></select>
+ <div id="paidBox" style="display:none"></div>
 </div>
 
 <div class="card">
@@ -542,8 +625,9 @@ function renderPeople(){
  if(!q)list=list.slice(0,Math.max(sel.length+12,14));
  $("people").innerHTML=list.map(function(p){return"<div class='p "+(sel.indexOf(p.id)>=0?"on":"")+"' onclick='tog("+p.id+")'><div class='av' style='"+avStyle(p.id)+"'>"+avTxt(p.id)+"</div>"+esc(p.name.split(" ")[0])+"<span class='r'>"+(p.recent&&sel.indexOf(p.id)<0?"RECENT":"")+"</span></div>"}).join("")+(q||P.length<=list.length?"":"<div class='p' style='padding-top:16px'>Search for more</div>");
  var cur=+$("payer").value;
- $("payer").innerHTML=sel.map(function(id){return"<option value='"+id+"'>"+esc(pp(id).name)+"</option>"}).join("");
- $("payer").value=sel.indexOf(cur)>=0?cur:ME;
+ var wasMulti=$("payer").value==="multi";
+ $("payer").innerHTML=sel.map(function(id){return"<option value='"+id+"'>"+esc(pp(id).name)+"</option>"}).join("")+(sel.length>1?"<option value='multi'>Multiple people…</option>":"");
+ $("payer").value=wasMulti&&sel.length>1?"multi":(sel.indexOf(cur)>=0?cur:ME);if($("payer").value==="multi")renderPaid();else $("paidBox").style.display="none";
  calc();
 }
 function setMode(m){mode=m;$("mItems").className=m==="items"?"on":"";$("mEven").className=m==="even"?"on":"";$("itemsBox").style.display=m==="items"?"":"none";$("evenBox").style.display=m==="even"?"":"none";$("extras").style.display=m==="items"?"":"none";
@@ -573,32 +657,36 @@ function split(total,ids,weights,payer){ // exact cents, remainder to payer firs
  Object.keys(out).forEach(function(k){out[k]/=100});return out;
 }
 function compute(m){
- m=m||mode;var payer=+$("payer").value||ME;
- if(m==="even"){var t=r2(parseFloat($("evenAmt").value)||0);return{owed:split(t,sel,sel.map(function(){return 1}),payer),total:t,payer:payer,sub:t}}
+ m=m||mode;var multi=$("payer").value==="multi",payer=multi?ME:(+$("payer").value||ME);
+ var withPaid=function(c){c.multi=multi;c.paid={};if(multi)sel.forEach(function(id){if(paidAmt[id])c.paid[id]=r2(paidAmt[id])});else c.paid[payer]=c.total;c.paidSum=r2(Object.keys(c.paid).reduce(function(a,k){return a+c.paid[k]},0));return c};
+ if(m==="even"){var t=r2(parseFloat($("evenAmt").value)||0);return withPaid({owed:split(t,sel,sel.map(function(){return 1}),payer),total:t,payer:payer,sub:t})}
  var base={};sel.forEach(function(id){base[id]=0});
  items.forEach(function(it){if(!it.who.length||!it.price)return;it.who.forEach(function(id){if(id in base)base[id]+=it.price/it.who.length})});
  var sub=subtotal(),extra=(parseFloat($("tax").value)||0)+(parseFloat($("tip").value)||0),total=r2(sub+extra);
- return{owed:split(total,sel,sel.map(function(id){return base[id]}),payer),total:total,payer:payer,sub:sub};
+ return withPaid({owed:split(total,sel,sel.map(function(id){return base[id]}),payer),total:total,payer:payer,sub:sub});
 }
 function calc(){
  if(tipPct)$("tip").value=r2(subtotal()*tipPct/100).toFixed(2);
  renderTips();
  var c=compute(),max=Math.max.apply(null,sel.map(function(id){return c.owed[id]||0}).concat([0.01]));
  $("heroAmt").textContent=money(c.total);
- $("heroMeta").textContent=c.total?("Split "+sel.length+" way"+(sel.length>1?"s":"")+" · paid by "+(c.payer===ME?"you":first(c.payer))):"Scan a receipt to get started";
- $("sums").innerHTML=sel.map(function(id){var v=c.owed[id]||0;return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><div style='flex:1'><div style='display:flex;justify-content:space-between'><span class='nm'>"+esc(pp(id).name)+(id===c.payer?" <span style=\\"color:var(--mute);font-weight:500;font-size:13px\\">paid</span>":"")+"</span><b>"+money(v)+"</b></div><div class='bar'><i style='width:"+(v/max*100)+"%;background:"+color(id)+"'></i></div></div></div>"}).join("");
+ $("heroMeta").textContent=c.total?("Split "+sel.length+" way"+(sel.length>1?"s":"")+" · paid by "+(c.multi?Object.keys(c.paid).length+" people":c.payer===ME?"you":first(c.payer))):"Scan a receipt to get started";
+ $("sums").innerHTML=sel.map(function(id){var v=c.owed[id]||0;return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><div style='flex:1'><div style='display:flex;justify-content:space-between'><span class='nm'>"+esc(pp(id).name)+(c.paid[id]?" <span style=\\"color:var(--mute);font-weight:500;font-size:13px\\">paid"+(c.multi?" "+money(c.paid[id]):"")+"</span>":"")+"</span><b>"+money(v)+"</b></div><div class='bar'><i style='width:"+(v/max*100)+"%;background:"+color(id)+"'></i></div></div></div>"}).join("");
  var warns=[],un=items.filter(function(i){return i.price&&!i.who.length}).length;
  if(mode==="items"&&un)warns.push(un+" item"+(un>1?"s are":" is")+" not assigned to anyone");
  var onReceipt=r2(c.sub+(parseFloat($("tax").value)||0)+ocrTip);if(mode==="items"&&ocrTotal&&Math.abs(ocrTotal-onReceipt)>0.01)warns.push("Receipt total says "+money(ocrTotal)+" but items + tax add up to "+money(onReceipt)+". Check the prices.");
  $("warn").style.display=warns.length?"block":"none";$("warn").innerHTML=warns.map(esc).join("<br>");
- $("go").disabled=!c.total||sel.length<2||(mode==="items"&&un>0);
- $("go").textContent=sel.length<2?"Pick who you're splitting with":c.total?"Review "+money(c.total):"Add items to split";
+ var left=r2(c.total-c.paidSum),paidBad=c.multi&&Math.abs(left)>0.005;
+ if(c.multi&&$("paidLeft"))$("paidLeft").textContent=paidBad?(left>0?money(left)+" still to assign":money(-left)+" too much"):"✓ Adds up to "+money(c.total);
+ $("go").disabled=!c.total||sel.length<2||(mode==="items"&&un>0)||paidBad;
+ $("go").textContent=sel.length<2?"Pick who you're splitting with":!c.total?"Add items to split":paidBad?"Paid amounts must add up to "+money(c.total):"Review "+money(c.total);
 }
 var last=null;
 function review(){
  var c=compute();last=c;
  $("shTitle").textContent=$("desc").value||"Receipt split";
- $("shSub").textContent=money(c.total)+" · paid by "+(c.payer===ME?"you":pp(c.payer).name)+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"");
+ $("shSub").textContent=money(c.total)+" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):c.payer===ME?"you":pp(c.payer).name)+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"");
+ if(c.multi){$("shList").innerHTML=sel.map(function(id){var net=r2((c.paid[id]||0)-(c.owed[id]||0));return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(pp(id).name)+"<br><small style='color:var(--mute)'>paid "+money(c.paid[id]||0)+" · share "+money(c.owed[id]||0)+"</small></span><b style='color:"+(net>-0.005?"var(--acc2)":"var(--neg)")+"'>"+(Math.abs(net)<0.005?"settled":(net>0?"gets back ":"owes ")+money(Math.abs(net)))+"</b></div>"}).join("");document.body.classList.add("open");return}
  $("shList").innerHTML=sel.filter(function(id){return id!==c.payer}).map(function(id){return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(pp(id).name)+" owes</span><b style='color:var(--acc2)'>"+money(c.owed[id]||0)+"</b></div>"}).join("")+
   (c.owed[c.payer]?"<div class='bd' style='opacity:.6'><div class='av' style='"+avStyle(c.payer)+"'>"+avTxt(c.payer)+"</div><span class='nm'>"+(c.payer===ME?"Your share":esc(pp(c.payer).name)+"'s share")+"</span><b>"+money(c.owed[c.payer])+"</b></div>":"");
  document.body.classList.add("open");
@@ -608,12 +696,21 @@ function send(){
  var c=last,details=mode==="items"?items.filter(function(i){return i.price&&i.who.length}).map(function(i){return i.name+" "+i.price.toFixed(2)+" ("+i.who.map(first).join(", ")+")"}).join("\\n"):"Split evenly";
  if(mode==="items"){var tx=parseFloat($("tax").value)||0,tp=parseFloat($("tip").value)||0;if(tx)details+="\\nTax "+tx.toFixed(2);if(tp)details+="\\nTip "+tp.toFixed(2)}
  closeSheet();$("go").disabled=true;$("go").textContent="Adding…";
- act("submit",{desc:$("desc").value||"Receipt split",cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,total:c.total,payer:c.payer,details:details+"\\n— via SplitReceipt"});
+ act("submit",{desc:$("desc").value||"Receipt split",cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,payer:c.payer,details:details+"\\n— via SplitReceipt"});
 }
+window.setPhoto=function(src){$("photo").src=src;$("zimg").src=src;$("photoCard").style.display="block"};
+function zoom(){$("zoomer").style.display="block"}
+function unzoom(){$("zoomer").style.display="none";$("zoomer").classList.remove("big")}
+function openSettings(){$("meName").textContent=pp(ME).name==="You"?(D.me.name||"you"):pp(ME).name;$("settings").style.display="flex"}
+function closeSettings(){$("settings").style.display="none";["rsData","rsKey"].forEach(function(id){var b=$(id);b.dataset.armed="";b.textContent=id==="rsKey"?"Reset Splitwise API key":"Clear saved app data"})}
+function confirmReset(what,b){if(!b.dataset.armed){b.dataset.armed="1";b.textContent="Tap again to confirm";return}act("reset",{what:what})}
+var paidAmt={};
+function payerChanged(){var multi=$("payer").value==="multi";$("paidBox").style.display=multi?"block":"none";if(multi)renderPaid();calc()}
+function renderPaid(){$("paidBox").innerHTML=sel.map(function(id){return"<div class='paid'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(pp(id).name)+" paid</span><input type='number' inputmode='decimal' placeholder='0.00' value='"+(paidAmt[id]||"")+"' oninput='paidAmt["+id+"]=parseFloat(this.value)||0;calc()'></div>"}).join("")+"<div id='paidLeft' style='font-size:13px;margin-top:8px;color:var(--mute)'></div>"}
 window.verified=function(ok,msg){var e=$("doneCheck");e.textContent=msg;e.style.color=ok?"var(--acc2)":"var(--neg)"};
 window.undone=function(ok,msg){var b=$("undoBtn");b.textContent=msg;if(ok){document.querySelector(".done h2").textContent="Expense removed";document.querySelector(".done .ck").textContent="↩︎"}else b.disabled=false};
 window.sent=function(ok,msg){if(ok){$("doneSub").textContent=msg;$("done").style.display="flex"}else{toast(msg,4000);calc()}};
-window.loadReceipt=function(r){items=r.items.map(function(i){return{name:i.name,price:i.price,who:sel.slice()}});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;if(!$("desc").value&&r.store)$("desc").value=r.store.replace(/\\b\\w/g,function(c){return c.toUpperCase()}).replace(/\\B\\w+/g,function(w){return w.toLowerCase()});setMode("items");renderItems();toast(r.checked?"\u2713 Items add up to the receipt subtotal":"Check items \u2014 they don't add up to the receipt yet")};
+window.loadReceipt=function(r){items=r.items.map(function(i){return{name:i.name,price:i.price,who:sel.slice()}});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;if(!$("desc").value&&r.store)$("desc").value=r.store.replace(/\\b\\w/g,function(c){return c.toUpperCase()}).replace(/\\B\\w+/g,function(w){return w.toLowerCase()});setMode("items");renderItems()};
 
 // boot
 if(D.saved){var s=D.saved;sel=s.sel.filter(function(id){return pp(id)});if(sel.indexOf(ME)<0)sel.unshift(ME);$("desc").value=s.desc||"";$("group").value=s.group||"0";$("cur").value=s.cur||D.me.cur;mode=s.mode||"items"}
@@ -639,6 +736,7 @@ for (const ms of [300, 900]) {
   await wv.evaluateJavaScript("document.body.style.transform='translateZ(0)';void document.body.offsetHeight;document.body.style.transform='';window.scrollBy(0,1);window.scrollBy(0,-1);1").catch(() => {});
 }
 const js = s => (open ? wv.evaluateJavaScript(s).catch(() => {}) : Promise.resolve());
+if (photo) await js("setPhoto(" + JSON.stringify(photo) + ");1");
 
 while (open) {
   // Poll the page for taps. (Keeping a callback-style evaluateJavaScript pending
@@ -662,7 +760,25 @@ while (open) {
     continue;
   }
 
-  if (msg.a === "open") { Safari.open("https://secure.splitwise.com/#/all"); break; }
+  if (msg.a === "open") { Safari.open("https://secure.splitwise.com/optional_applinks/")  /* universal link: opens the Splitwise app if installed, else the website */; break; }
+
+  if (msg.a === "reset") {
+    for (const f of [CACHE, STATE]) if (fm.fileExists(f)) fm.remove(f);
+    if (msg.data.what === "key") {
+      Keychain.remove(KC_SW);
+      await js(`closeSettings();toast("API key removed. Run SplitReceipt again to add a new one.",4000)`);
+      await new Promise(r => Timer.schedule(2500, false, r));
+      break;
+    }
+    await js(`closeSettings();toast("Saved data cleared")`);
+    continue;
+  }
+
+  if (msg.a === "refresh") {
+    try { await loadData(); await js(`closeSettings();toast("Friends & groups refreshed. Reopen to see changes.")`); }
+    catch (e) { await js(`toast(${JSON.stringify("Couldn't refresh: " + (e.message || e))})`); }
+    continue;
+  }
 
   if (msg.a === "scan") {
     // Hand off to the Shortcut; it copies the text and relaunches this script with ?source=clip.
@@ -672,10 +788,11 @@ while (open) {
   }
 
   if (msg.a === "paste") {
-    const text = Pasteboard.paste() || "";
-    if (!text.trim()) { await js(`toast("Clipboard is empty")`); continue; }
-    const r = parseReceipt(text);
-    await js(`loadReceipt(${JSON.stringify(r)});toast(${JSON.stringify(r.items.length ? "Found " + r.items.length + " items" : "Couldn't find prices. Add items manually.")})`);
+    const clip = splitClip(Pasteboard.paste() || "");
+    if (!clip.text.trim()) { await js(`toast("Clipboard is empty")`); continue; }
+    const r = parseReceipt(clip.text);
+    if (clip.photo) await js("setPhoto(" + JSON.stringify(clip.photo) + ");1");
+    await js(`loadReceipt(${JSON.stringify(r)});toast(${JSON.stringify(foundMsg(r))})`);
   }
 
   if (msg.a === "submit") {
@@ -684,10 +801,11 @@ while (open) {
       cost: d.total.toFixed(2), description: d.desc, details: d.details, currency_code: d.cur,
       group_id: d.group || 0, split_equally: false,
     };
-    const ids = Object.keys(d.owed).map(Number).filter(id => d.owed[id] > 0 || id === d.payer);
+    const paid = d.paid || { [d.payer]: d.total };
+    const ids = Object.keys(d.owed).map(Number).filter(id => d.owed[id] > 0 || paid[id] > 0);
     ids.forEach((id, i) => {
       body[`users__${i}__user_id`] = id;
-      body[`users__${i}__paid_share`] = (id === d.payer ? d.total : 0).toFixed(2);
+      body[`users__${i}__paid_share`] = (paid[id] || 0).toFixed(2);
       body[`users__${i}__owed_share`] = (d.owed[id] || 0).toFixed(2);
     });
     try {
@@ -695,7 +813,7 @@ while (open) {
       if (res.errors && Object.keys(res.errors).length) throw new Error(JSON.stringify(res.errors));
       if (fm.fileExists(STATE)) fm.remove(STATE);
       lastId = res.expenses && res.expenses[0] && res.expenses[0].id;
-      const others = ids.filter(id => id !== d.payer).length;
+      const others = ids.filter(id => id !== data.me.id).length;
       await js(`sent(true, ${JSON.stringify(fmt(d.total, d.cur) + " split with " + others + " " + (others === 1 ? "person" : "people"))})`);
       // Read it back from Splitwise to confirm it really landed with the right amounts.
       try {

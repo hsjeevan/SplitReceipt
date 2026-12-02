@@ -15,8 +15,12 @@ Scan a receipt on your iPhone, choose who had what, and post the split to [Split
   - It handles POS codes such as `8.99 TE` and `F $6.99 Tx1`.
   - It handles comma decimals, discounts, weight and "3 FOR $1" lines, and gratuity.
 - **Split by item or evenly.** Friends you shared recent expenses with come first. Each item can be shared by anyone, tax and tip are shared in proportion, and you can pick who paid and a group.
-- **Review, post, check, undo.** After posting, the expense is read back from Splitwise to confirm it's there, and you can undo it in one tap.
-- **Home-screen widget.** It shows your balances and has a one-tap Scan button.
+- **See the receipt while you check.** The shortcut also sends a small copy of the photo (location data removed), shown above the items. Tap it for full screen and double-tap to zoom, then fix any name or price.
+- **Store name.** Read from the receipt: the line above the street address, a "shopping at …" footer, or a line that names a café, market and so on.
+- **Several payers.** Choose *Paid by → Multiple people…* and enter what each person paid. The amounts must add up to the total before you can post.
+- **Review, post, check, undo.** After posting, the expense is read back from Splitwise to confirm it's there, and you can undo it in one tap. *Open Splitwise* opens the app if it's installed and the website if not.
+- **Settings (⚙︎).** Refresh friends, clear saved app data, or reset your API key.
+- **Home-screen widget, with no money shown.** It has a one-tap Scan button, your splits this month, recent splits (what, with whom, when) and the people you split with most.
 
 ## Setup
 
@@ -24,6 +28,8 @@ Scan a receipt on your iPhone, choose who had what, and post the split to [Split
 2. **Import the shortcut.** Open [`shortcut/Scan Receipt.shortcut`](shortcut/) on your iPhone. Its name must stay **Scan Receipt**. Or build it yourself:
    - `Choose from Menu`: *Camera* → `Take Photo`, *Photos* → `Select Photos`
    - `Extract Text from [Menu Result]`
+   - `Resize [Menu Result]` to width 1100 → `Convert` to JPEG (quality 0.55, don't keep metadata) → `Base64 Encode`
+   - `Text`: `[Extracted Text]`, a new line, `---SPLITRECEIPT-IMAGE---`, a new line, `[Base64 Encoded]`
    - `Copy [Text] to Clipboard`
    - `Open URLs`: `scriptable:///run/SplitReceipt?source=clip`
 3. **Get a Splitwise API key.** Go to <https://secure.splitwise.com/apps>, register an app, and copy the API key. The script asks for it the first time it runs and keeps it in the iOS Keychain. To reset the key, run `scriptable:///run/SplitReceipt?reset=1`.
