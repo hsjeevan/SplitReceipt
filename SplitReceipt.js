@@ -484,11 +484,11 @@ if (incoming) {
 let draft = readJSON(STATE);
 if (draft && Date.now() - (draft.at || 0) > 12 * 36e5) { draft = null; fm.fileExists(STATE) && fm.remove(STATE); }
 if (incoming && !photo && fm.fileExists(PHOTO)) fm.remove(PHOTO);              // a new scan replaces the old photo
-if (draft && !incoming && draft.hasPhoto && fm.fileExists(PHOTO)) photo = fm.readString(PHOTO);
+if (draft && !incoming && fm.fileExists(PHOTO)) photo = fm.readString(PHOTO);
 if (draft && !incoming && draft.ocr) ocrText = draft.ocr;
 
 const boot = {
-  data, loadErr, receipt, notice, ocr: ocrText, draft, settings,
+  data, loadErr, receipt, notice, ocr: ocrText, draft, settings, hasPhoto: !!photo,
   // after a scan, carry over who/what the user had already picked
   carry: !!receipt && !!draft, manual: q.mode === "manual",
 };
@@ -615,7 +615,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .toast.show{transform:translate(-50%,0);opacity:1}
 /* photo viewer: content starts below Scriptable's buttons; Back is a big pill at the bottom */
 #viewer{position:fixed;inset:0;background:#000;z-index:30;display:none;flex-direction:column}
-#viewer .stage{flex:1;overflow:hidden;position:relative;margin-top:calc(env(safe-area-inset-top) + 58px);touch-action:none}
+#viewer .stage{flex:1;overflow:hidden;position:relative;margin-top:calc(env(safe-area-inset-top) + 58px);touch-action:manipulation;-webkit-user-select:auto;user-select:auto}
 #viewer img{position:absolute;left:0;top:0;width:100%;transform-origin:0 0;-webkit-user-select:auto;user-select:auto;-webkit-touch-callout:default}
 .chosen{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .chip{display:flex;align-items:center;gap:6px;background:var(--chip);border-radius:20px;padding:4px 10px 4px 4px;font-size:14px;font-weight:600}
@@ -803,6 +803,7 @@ window.start=function(data,opts){
  $("acAv").setAttribute("style",avStyle(ME));$("acAv").textContent=avTxt(ME);$("acName").textContent=data.me.full||data.me.name;$("acMail").textContent=data.me.email||"";
  $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(g){return"<option value='"+g.id+"'>"+esc(g.name)+"</option>"}).join("");
  resetForm(data.me.cur);
+ if(opts.hasPhoto){hasPhoto=true;show("photoCard",true);show("viewBtn",true)}
  if(opts.draft)applyDraft(opts.draft,!!opts.receipt);
  if(opts.receipt)loadReceipt(opts.receipt);
  if(opts.draft&&opts.draft.ocr&&!opts.receipt)setOcr(opts.draft.ocr);
@@ -837,7 +838,8 @@ window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").s
 window.setOcr=function(t){ocrText=t||""};
 function scan(){act("scan",state())}
 function manual(){show("resume",false);setMode("items");if(!items.length)addItem();else document.getElementById("itemsCard").scrollIntoView({behavior:"smooth"})}
-function viewPhoto(){if(hasPhoto)act("view")}
+/* in-page viewer: WebKit Live Text works on the <img> (press and hold text); Quick Look in Scriptable has no Live Text */
+function viewPhoto(){if(hasPhoto)openViewer()}
 /* in-page viewer (used when the native Quick Look viewer is unavailable) */
 var Z={s:1,x:0,y:0};
 function applyZ(){$("big").style.transform="translate("+Z.x+"px,"+Z.y+"px) scale("+Z.s+")"}
@@ -964,7 +966,7 @@ function disarm(){[["rsData","Clear saved app data"],["rsKey","Disconnect Splitw
 function confirmReset(what,b){if(!b.dataset.armed){disarm();b.dataset.armed="1";b.querySelector(".tx").firstChild.textContent="Tap again to confirm";return}act("reset",{what:what})}
 
 /* boot */
-if(D.data)start(D.data,{draft:D.draft,receipt:D.receipt,notice:D.notice,manual:D.manual});
+if(D.data)start(D.data,{draft:D.draft,receipt:D.receipt,notice:D.notice,manual:D.manual,hasPhoto:D.hasPhoto});
 else if(D.notice)setTimeout(function(){toast(D.notice,3200)},400);else showConnect(D.loadErr);
 </script></body></html>`;
 
