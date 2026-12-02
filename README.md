@@ -19,7 +19,7 @@ Scan a receipt on your iPhone, choose who had what, and post the split to [Split
 - **Store name.** Read from the receipt: the line above the street address, a "shopping at …" footer, or a line that names a café, market and so on.
 - **Several payers.** Choose *Paid by → Multiple people…* and enter what each person paid. The amounts must add up to the total before you can post.
 - **Review, post, check, undo.** After posting, the expense is read back from Splitwise to confirm it's there, and you can undo it in one tap. *Open Splitwise* opens the Splitwise app (`splitwise://`), or the website if the app isn't installed.
-- **Quantities.** Lines like `2 Masala Dosa` or `Naan x3` become an item with a ×2/×3 stepper, and you can split the units between different people.
+- **Quantities.** Lines like `2 Masala Dosa` or `Naan x3` become an item with a ×2/×3 stepper, and you can split by count — of 5, you take 2 and a friend takes 3.
 - **Live Text on the photo.** View photo opens iOS's previewer: pinch to zoom, press and hold to select and copy text right on the receipt.
 - **Receipt attached.** The photo is uploaded with the Splitwise expense (turn off in Settings).
 - **Private by default.** *Split with* shows only the people you picked; the full friend list appears only while picking. The widget can hide names.

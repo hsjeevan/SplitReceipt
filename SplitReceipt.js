@@ -570,7 +570,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .w.all.on{background:var(--acc);color:#fff}
 .unitbtn{margin-left:auto;border:0;background:none;color:var(--acc2);font-size:13px;font-weight:600;padding:6px 0}
 .units{margin-top:6px;padding-left:10px;border-left:2px solid var(--line)}
-.unit{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--mute)}
+.unit{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--mute)}
 .unit .who{margin:0}
 .unit .w{width:28px;height:28px}
 .empty{color:var(--mute);text-align:center;padding:18px 8px;font-size:14px;line-height:1.5}
@@ -840,7 +840,7 @@ function applyDraft(d,peopleOnly){
 }
 
 /* ───────── receipt / photo ───────── */
-function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||it.units.length!==q))it.units=mkUnits(it);return it}
+function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||Array.isArray(it.units)))it.units=mkUnits(it);return it}
 window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;if(r.date)$("date").value=r.date;if(!$("desc").value&&r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("");$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
 window.clearPhoto=function(){hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
 window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
@@ -870,7 +870,7 @@ function closeViewer(){$("viewer").style.display="none"}
 function pickGroup(){var g=G.filter(function(g){return g.id==$("group").value})[0];if(g){sel=g.members.filter(function(id){return P.some(function(p){return p.id===id})});if(sel.indexOf(ME)<0)sel.unshift(ME);meFirst();items.forEach(function(i){i.who=sel.slice();i.units=i.byUnit?mkUnits(i):null})}renderPeople();renderItems()}
 function clearPeople(){sel=[ME];paidAmt={};items.forEach(function(i){i.who=[ME];if(i.units)i.units=mkUnits(i)});renderPeople();renderItems()}
 function openPick(){$("q").value="";renderPeople();$("pick").classList.add("show");$("revBg").classList.add("show")}
-function tog(id){if(id===ME)return;var k=sel.indexOf(id);if(k>=0){sel.splice(k,1);delete paidAmt[id];items.forEach(function(i){i.who=i.who.filter(function(w){return w!==id});if(i.units)i.units=i.units.map(function(u){return u.filter(function(w){return w!==id})})})}else{sel.push(id);items.forEach(function(i){if(i.who.length===sel.length-1)i.who.push(id)})}meFirst();renderPeople();renderItems()}
+function tog(id){if(id===ME)return;var k=sel.indexOf(id);if(k>=0){sel.splice(k,1);delete paidAmt[id];items.forEach(function(i){i.who=i.who.filter(function(w){return w!==id});if(i.units)delete i.units[id]})}else{sel.push(id);items.forEach(function(i){if(i.who.length===sel.length-1)i.who.push(id)})}meFirst();renderPeople();renderItems()}
 function renderPeople(){
  var q=$("q").value.trim().toLowerCase();
  var list=[ME].concat(sel.filter(function(id){return id!==ME}));
@@ -887,10 +887,13 @@ function renderPeople(){
 /* ───────── items with quantities ───────── */
 function setMode(m){mode=m;$("mItems").className=m==="items"?"on":"";$("mEven").className=m==="even"?"on":"";show("itemsBox",m==="items");show("evenBox",m==="even");show("extras",m==="items");calc()}
 function addItem(){items.push(normItem({name:"",price:0,qty:1,who:sel.slice()}));renderItems();var ins=document.querySelectorAll(".item input.n");if(ins.length)ins[ins.length-1].focus()}
-function mkUnits(it){var u=[];for(var k=0;k<it.qty;k++)u.push(sel.length>1&&k<sel.length?[sel[k]]:it.who.slice());return u}
-function setQty(i,d){var it=items[i];it.qty=Math.max(1,Math.min(50,it.qty+d));if(it.qty===1)it.byUnit=false;if(it.byUnit)it.units=mkUnits(it);renderItems()}
+/* split by count: for 5 items, You 2 and Shreya 3. Starts as an even spread, leftovers to the first people */
+function mkUnits(it){var ppl=it.who.length?it.who:sel,u={},b=Math.floor(it.qty/ppl.length),r=it.qty-b*ppl.length;ppl.forEach(function(id,k){u[id]=b+(k<r?1:0)});return u}
+function took(it){return Object.keys(it.units||{}).reduce(function(a,k){return a+(sel.indexOf(+k)>=0?it.units[k]:0)},0)}
+function setQty(i,d){var it=items[i];it.qty=Math.max(1,Math.min(50,it.qty+d));if(it.qty===1){it.byUnit=false;it.units=null}
+ if(it.byUnit){var over=took(it)-it.qty;for(var k=sel.length-1;k>=0&&over>0;k--){var id=sel[k],n=it.units[id]||0,cut=Math.min(n,over);it.units[id]=n-cut;over-=cut}}renderItems()}
 function byUnit(i){var it=items[i];it.byUnit=!it.byUnit;it.units=it.byUnit?mkUnits(it):null;renderItems()}
-function tu(i,k,id){var u=items[i].units[k],j=u.indexOf(id);j<0?u.push(id):u.splice(j,1);renderItems()}
+function cnt(i,id,d){var it=items[i],n=(it.units[id]||0)+d;if(n<0)return;if(d>0&&took(it)>=it.qty){toast("All "+it.qty+" are taken. Lower someone else first.");return}it.units[id]=n;renderItems()}
 function avBtn(on,id,click){return"<button class='w "+(on?"on":"")+"' style='"+avStyle(id)+"' onclick='"+click+"'>"+avTxt(id)+"</button>"}
 function renderItems(){
  if(!items.length){$("items").innerHTML="<div class='empty'>No items yet.<br>Scan a receipt, or tap <b>Add item</b>.</div>";return calc()}
@@ -899,16 +902,16 @@ function renderItems(){
   var all=it.who.length===sel.length&&sel.length>1,flag=/^Item( \d+)?$/.test(it.name)||!it.name;
   var h="<div class='item"+(flag?" flag":"")+"'><div class='row'><input class='n' value='"+esc(it.name)+"' placeholder='Item name' oninput='items["+i+"].name=this.value;changed()'>"+
    "<input class='pr' type='number' inputmode='decimal' value='"+(it.price||"")+"' placeholder='0.00' oninput='items["+i+"].price=parseFloat(this.value)||0;calc()'><button class='del' onclick='items.splice("+i+",1);renderItems()' aria-label='Remove'>×</button></div>";
-  if(it.byUnit){h+="<div class='who'>"+qb+"</div><div class='units'>"+it.units.map(function(u,k){return"<div class='unit'>#"+(k+1)+" · "+money(it.price/it.qty)+"<div class='who'>"+sel.map(function(id){return avBtn(u.indexOf(id)>=0,id,"tu("+i+","+k+","+id+")")}).join("")+"</div></div>"}).join("")+"</div>"}
+  if(it.byUnit){var t=took(it),each=it.price/it.qty;h+="<div class='who'>"+qb+"<span class='mini' style='margin:0 0 0 6px;color:"+(t===it.qty?"var(--acc2)":"var(--neg)")+"'>"+(t===it.qty?"✓ all "+it.qty+" assigned":t+" of "+it.qty+" assigned")+"</span></div><div class='units'>"+sel.map(function(id){var n=it.units[id]||0;return"<div class='unit'><span class='av' style='width:28px;height:28px;margin:0;font-size:10px;outline:0;"+avStyle(id)+"'>"+avTxt(id)+"</span><span style='flex:1;color:var(--ink);font-weight:600;font-size:14px'>"+esc(first(id))+"</span><div class='qty'><button onclick='cnt("+i+","+id+",-1)' aria-label='One less'>−</button><span>"+n+"</span><button onclick='cnt("+i+","+id+",1)' aria-label='One more'>+</button></div><b style='width:70px;text-align:right;font-size:14px;color:var(--ink)'>"+money(each*n)+"</b></div>"}).join("")+"</div>"}
   else{h+="<div class='who'>"+qb+(sel.length>1?"<button class='w all "+(all?"on":"")+"' onclick='allOf("+i+")'>All</button>":"")+sel.map(function(id){return avBtn(it.who.indexOf(id)>=0,id,"tw("+i+","+id+")")}).join("")+"</div>"}
   if(it.qty>1&&it.price)h+="<div class='mini' style='margin:6px 0 0'>"+money(it.price)+" for "+it.qty+" · "+money(it.price/it.qty)+" each</div>";
-  if(it.qty>1&&sel.length>1)h+="<div class='who'><button class='unitbtn' onclick='byUnit("+i+")'>"+(it.byUnit?"Share all "+it.qty+" together":"Split the "+it.qty+" by person →")+"</button></div>";
+  if(it.qty>1&&sel.length>1)h+="<div class='who'><button class='unitbtn' onclick='byUnit("+i+")'>"+(it.byUnit?"Share all "+it.qty+" equally instead":"Split by count (e.g. 2 + 3) →")+"</button></div>";
   return h+"</div>"}).join("");
  calc();
 }
 function allOf(i){items[i].who=items[i].who.length===sel.length?[]:sel.slice();renderItems()}
 function tw(i,id){var w=items[i].who,k=w.indexOf(id);k<0?w.push(id):w.splice(k,1);renderItems()}
-function assigned(it){return it.byUnit?it.units.some(function(u){return u.length}):it.who.length>0}
+function assigned(it){return it.byUnit?took(it)===it.qty:it.who.length>0}
 function subtotal(){return items.reduce(function(s,i){return s+(assigned(i)?i.price||0:0)},0)}
 function renderTips(){$("tips").innerHTML=[0,15,18,20,25].map(function(p){return"<button class='"+(tipPct===p?"on":"")+"' onclick='setTip("+p+")'>"+(p?p+"%":"None")+"</button>"}).join("")}
 function setTip(p){tipPct=p;$("tip").value=p?r2(subtotal()*p/100).toFixed(2):"";calc()}
@@ -920,7 +923,7 @@ function compute(){
  if(mode==="even"){var t=r2(parseFloat($("evenAmt").value)||0);c={owed:split(t,sel,sel.map(function(){return 1}),payer),total:t,payer:payer,sub:t}}
  else{var base={};sel.forEach(function(id){base[id]=0});
   items.forEach(function(it){if(!it.price)return;
-   if(it.byUnit)it.units.forEach(function(u){if(u.length)u.forEach(function(id){if(id in base)base[id]+=it.price/it.qty/u.length})});
+   if(it.byUnit)sel.forEach(function(id){base[id]+=it.price/it.qty*(it.units[id]||0)});
    else if(it.who.length)it.who.forEach(function(id){if(id in base)base[id]+=it.price/it.who.length})});
   var sub=subtotal(),total=r2(sub+(parseFloat($("tax").value)||0)+(parseFloat($("tip").value)||0));
   c={owed:split(total,sel,sel.map(function(id){return base[id]}),payer),total:total,payer:payer,sub:sub}}
@@ -957,7 +960,7 @@ function review(){var c=compute();last=c;
  $("shSub").textContent=money(c.total)+" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"");
  $("shList").innerHTML=sel.map(function(id){var net=r2((c.paid[id]||0)-(c.owed[id]||0));return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(id===ME?"You":pp(id).name)+"<br><small>share "+money(c.owed[id]||0)+(c.paid[id]?" · paid "+money(c.paid[id]):"")+"</small></span><b style='color:"+(Math.abs(net)<0.005?"var(--mute)":net>0?"var(--acc2)":"var(--neg)")+"'>"+(Math.abs(net)<0.005?"settled":(net>0?"gets back ":"owes ")+money(Math.abs(net)))+"</b></div>"}).join("");
  $("rev").classList.add("show");$("revBg").classList.add("show")}
-function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?i.units.map(function(u){return u.map(first).join("+")||"-"}).join(" / "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
+function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?sel.filter(function(id){return i.units[id]}).map(function(id){return first(id)+" "+i.units[id]}).join(", "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
  if(mode==="items"){var tx=parseFloat($("tax").value)||0,tp=parseFloat($("tip").value)||0;if(tx)details+="\nTax "+tx.toFixed(2);if(tp)details+="\nTip "+tp.toFixed(2)}
  closeSheets();$("go").disabled=true;$("go").textContent="Adding…";
  act("submit",{hasPhoto:hasPhoto,date:$("date").value,desc:$("desc").value.trim()||"Receipt split",cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details+"\n— via SplitReceipt"})}
