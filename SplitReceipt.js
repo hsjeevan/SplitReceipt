@@ -434,7 +434,7 @@ if (config.runsInWidget) {
 }
 
 // ─────────────────────────── APP ───────────────────────────
-const settings = Object.assign({ attach: true, smallTap: "scan", pasteGuided: false }, readJSON(SETTINGS) || {});
+const settings = Object.assign({ attach: true, smallTap: "scan" }, readJSON(SETTINGS) || {});
 const MARK = "---SPLITRECEIPT-IMAGE---";
 const sleep = ms => new Promise(r => Timer.schedule(ms, false, r));
 
@@ -451,8 +451,14 @@ function splitScan(raw) {
 const foundMsg = r => !r.items.length ? "Couldn't find prices — add the items yourself."
   : "Found " + r.items.length + " item" + (r.items.length > 1 ? "s" : "") + (r.checked ? " · ✓ they add up to the receipt" : " · check them against the photo");
 
-let data = null, loadErr = "";
-if (Keychain.contains(KC_SW)) {
+let data = null, loadErr = "", refreshing = null;
+const cached = Keychain.contains(KC_SW) ? readJSON(CACHE) : null;
+if (cached && cached.me && cached.people) {
+  // Show the app at once from the saved friends and groups; fetch fresh ones while it's open.
+  data = cached;
+  refreshing = loadData().then(d => ({ d }), e => ({ e }));
+}
+else if (Keychain.contains(KC_SW)) {
   try { data = await loadData(); }
   catch (e) {
     if (e.auth) loadErr = "Your Splitwise key stopped working. Connect again.";
@@ -620,7 +626,6 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .chip .av{width:28px;height:28px;margin:0;font-size:10px;outline:0}
 .addp{border:1.5px dashed var(--line);background:none;color:var(--acc2);border-radius:20px;padding:8px 14px;font-weight:600;font-size:14px;min-height:38px}
 #pick .people{flex-wrap:wrap;overflow:visible;max-height:52vh;overflow-y:auto;gap:4px 2px}
-#pasteStep.done{opacity:.55}#pasteStep.done .pill{display:none}#pasteStep:not(.done) i{background:var(--line);color:var(--mute)}
 .newbtn.armed{background:#e5484d}
 .undobar{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 90px);transform:translate(-50%,20px);opacity:0;pointer-events:none;background:#2a3b35;border:1px solid rgba(255,255,255,.18);box-shadow:0 6px 20px rgba(0,0,0,.35);color:#fff;padding:8px 8px 8px 16px;border-radius:14px;font-size:14px;font-weight:600;transition:.3s;z-index:41;display:flex;gap:12px;align-items:center}.undobar.show{transform:translate(-50%,0);opacity:1;pointer-events:auto}.undobar button{border:0;background:#1cc29f;color:#fff;border-radius:10px;padding:7px 14px;font-weight:700}
 .newbtn{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:14px;padding:6px 12px;font-size:13px;font-weight:600;margin-top:12px}
@@ -646,7 +651,6 @@ input:focus,textarea:focus{border-color:var(--acc)}
  <div class="logo">🧾</div>
  <h1>Welcome to Split Receipt</h1>
  <p class="lead">Scan a receipt, choose who had what, and it lands in Splitwise. First, connect your Splitwise account. It takes about a minute.</p>
- <div class="step" id="pasteStep"><i>✓</i><div><b>Allow pasting</b>, so iOS doesn't ask every time you paste.<div class="mini" style="margin:4px 0 8px">In iOS Settings tap <b>Paste from Other Apps → Allow</b>, then come back.</div><button class="pill go" onclick="guidePaste(true)">Open iOS Settings ↗</button> <button class="pill" onclick="guidePaste(false)">Skip</button></div></div>
  <div class="step"><i>1</i><div>Open <b>Splitwise Apps</b> and sign in.</div></div>
  <div class="step"><i>2</i><div>Register an app with any name (e.g. "Split Receipt"). For the website you can use <span class="sel">https://example.com</span>.</div></div>
  <div class="step"><i>3</i><div>Copy the <b>API key</b> it shows, come back and paste it below.</div></div>
@@ -672,7 +676,6 @@ input:focus,textarea:focus{border-color:var(--acc)}
  <button class="newbtn hide" id="newBtn" onclick="startOver(this)">🗑 Start over</button>
 </div>
 
-<div class="resume hide" id="pasteCard"><div><b>Allow pasting?</b><span>iOS Settings → Paste from Other Apps → Allow. Then pasting a key or receipt text won't ask each time.</span></div><button class="pill" onclick="guidePaste(false)">Not now</button><button class="pill go" onclick="guidePaste(true)">Open ↗</button></div>
 <div class="resume hide" id="resume"><div><b>Pick up where you left off?</b><span id="resumeTxt"></span></div><button class="pill" onclick="discardDraft()">Discard</button><button class="pill go" onclick="resumeDraft()">Resume</button></div>
 
 <div class="card hide" id="photoCard">
@@ -794,15 +797,18 @@ function toast(t,ms){var e=$("toast");e.textContent=t;e.classList.add("show");cl
 function meFirst(){sel=[ME].concat(sel.filter(function(id){return id!==ME}))}
 
 /* ───────── connect ───────── */
-function showConnect(msg){if(settings.pasteGuided)$("pasteStep").classList.add("done");show("main",false);$("connect").style.display="block";closeSheets();$("done").style.display="none";$("kerr").textContent=msg||"";$("kgo").disabled=false;$("kgo").textContent="Connect"}
+function showConnect(msg){show("main",false);$("connect").style.display="block";closeSheets();$("done").style.display="none";$("kerr").textContent=msg||"";$("kgo").disabled=false;$("kgo").textContent="Connect"}
 function connect(){var k=$("key").value.trim();if(k.length<20){$("kerr").textContent="That doesn't look like a Splitwise API key.";return}$("kerr").textContent="";$("kgo").disabled=true;$("kgo").textContent="Checking…";act("connect",{key:k})}
 window.keyPasted=function(k){$("key").value=k||"";if(!k)toast("Clipboard is empty")};
 window.connectFailed=function(m){$("kgo").disabled=false;$("kgo").textContent="Connect";$("kerr").textContent=m};
 
 /* ───────── boot / reset ───────── */
 var sending=false;
-function guidePaste(open){if(open)act("iosSettings");settings.pasteGuided=true;act("setting",{pasteGuided:true});show("pasteCard",false);var st=$("pasteStep");if(st)st.classList.add("done")}
-window.start=function(data,opts){show("pasteCard",!settings.pasteGuided);
+// fresh friends and groups arrived after start(): update the lists, never the form
+window.refreshData=function(data){P=data.people;G=data.groups;var g=$("group").value;
+ $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(x){return"<option value='"+x.id+"'>"+esc(x.name)+"</option>"}).join("");
+ $("group").value=G.some(function(x){return String(x.id)===g})?g:"0";renderPeople()};
+window.start=function(data,opts){
  opts=opts||{};
  P=data.people;G=data.groups;ME=data.me.id;
  $("connect").style.display="none";show("main",true);
@@ -1002,6 +1008,8 @@ const js = s => (open ? wv.evaluateJavaScript(s + ";1").catch(() => {}) : Promis
 const J = v => JSON.stringify(v);
 if (photo) await js("setPhoto(" + J(photo) + ")");
 if (ocrText) await js("setOcr(" + J(ocrText) + ")");
+let fresh = null;
+if (refreshing) refreshing.then(r => { fresh = r; });
 
 const dropFiles = (...files) => files.forEach(f => { if (fm.fileExists(f)) fm.remove(f); });
 
@@ -1011,6 +1019,12 @@ while (open) {
   try { raw = await wv.evaluateJavaScript("window.__take ? window.__take() : ''"); }
   catch (e) { if (!open) break; }
   if (!open) break;
+  if (fresh) {
+    const r = fresh; fresh = null;
+    if (r.d) { data = r.d; await js("refreshData(" + J(data) + ")"); }
+    else if (r.e && r.e.auth) await js("showConnect(" + J("Your Splitwise key stopped working. Connect again.") + ")");
+    else await js("toast('Offline · showing saved friends',2600)");
+  }
   if (!raw) { await sleep(250); continue; }
   let msg;
   try { msg = JSON.parse(raw); } catch (e) { continue; }
@@ -1073,7 +1087,7 @@ while (open) {
       catch (e) { await js("toast(" + J("Couldn't refresh: " + (e.message || e)) + ")"); }
       break;
     case "reset":
-      dropFiles(CACHE, STATE, PHOTO, SETTINGS); photo = ""; Object.assign(settings, { attach: true, smallTap: "scan", pasteGuided: true });
+      dropFiles(CACHE, STATE, PHOTO, SETTINGS); photo = ""; Object.assign(settings, { attach: true, smallTap: "scan" });
       if (d.what === "key") { Keychain.remove(KC_SW); data = null; await js("showConnect();toast('Disconnected from Splitwise')"); }
       else {
         try { data = await loadData(); } catch (e) {}

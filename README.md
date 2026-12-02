@@ -10,6 +10,8 @@ It runs entirely on the phone:
 There is no server and no account other than Splitwise.
 
 > Status: early and still changing. Expect rough edges.
+>
+> Known: the share button in the app's top corner belongs to Scriptable's window and can't be hidden.
 
 ---
 
@@ -23,11 +25,10 @@ You need an iPhone, the free [Scriptable](https://apps.apple.com/app/scriptable/
    - Open **Splitwise Apps** and register an app with any name. The website field can be `https://example.com`.
    - Copy the **API key** and paste it in.
    - Tap **Connect**. The key is checked and stored in the iOS Keychain.
-3. **Allow pasting (optional).** The first screen offers to open iOS Settings: tap *Paste from Other Apps → Allow*, so pasting the key doesn't ask every time.
-4. **Install the shortcut.** In the app tap **⚙︎ → Install / update the Scan Receipt shortcut**.
+3. **Install the shortcut.** In the app tap **⚙︎ → Install / update the Scan Receipt shortcut**.
    - If Add Shortcut doesn't open, go to **Files → Downloads** and tap `Scan Receipt.shortcut`.
    - The shortcut must be named **Scan Receipt**.
-5. **Optional widget.** Add a Scriptable widget to the Home Screen and set its script to **SplitReceipt**.
+4. **Optional widget.** Add a Scriptable widget to the Home Screen and set its script to **SplitReceipt**.
 
 Then tap **Scan receipt**, pick people, check the items and tap **Review → Add to Splitwise**.
 
@@ -120,7 +121,7 @@ The shortcut passes one text value to Scriptable's **Run Script** action (script
 ```
 <recognised text>
 ---SPLITRECEIPT-IMAGE---
-<base64 JPEG, about 1100 px wide, quality 0.55, no metadata>
+<base64 JPEG, 1600 px wide, quality 0.5, no metadata>
 ```
 
 - **Parameter shapes.** The string, a one-item array of it, or `{text, image}` are all accepted.
@@ -132,8 +133,8 @@ The shortcut passes one text value to Scriptable's **Run Script** action (script
    - **Camera** → `Take Photo`;
    - **Photos** → `Select Photos`;
    - **Enter manually** → `Open URLs` `scriptable:///run/SplitReceipt?mode=manual`, then `Stop This Shortcut`.
-2. `Extract Text from [Menu Result]`
-3. `Resize [Menu Result]` to width 1100 → `Convert` to JPEG (quality 0.55, metadata off) → `Base64 Encode` (line breaks: None)
+2. `Resize [Menu Result]` to width 1600. Reading text from the smaller image is much faster than from the full photo.
+3. `Extract Text from [Resized Image]`, then `Convert [Resized Image]` to JPEG (quality 0.5, metadata off) → `Base64 Encode` (line breaks: None)
 4. `Text`: `[Extracted Text]`, a new line, `---SPLITRECEIPT-IMAGE---`, a new line, `[Base64 Encoded]`
 5. Scriptable `Run Script`: saved script **SplitReceipt**, Input Type **Text**, item `[Text]`, *Open When Run* on.
    - Its workflow identifier is `dk.simonbs.Scriptable.UnifiedRunScriptIntent`, with parameters `savedScript.identifier = "SplitReceipt"`, `inputType = "text"` and `text` = a token string for the Text output.
