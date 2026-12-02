@@ -43,6 +43,7 @@ Then tap **Scan receipt**, pick people, check the items and tap **Review → Add
 | **Quantities** | `2 Dosa` or `Naan x3` gets a ×qty stepper. Split by count: of 5, you take 2 and a friend takes 3. |
 | **Store and date** | Read from the receipt. Both can be edited. |
 | **Check against the photo** | **View photo** opens the receipt. Pinch or double-tap to zoom, and press and hold to select and copy text (Live Text). |
+| **✨ Re-read** | When the items don't add up, one tap sends the photo to Apple Intelligence (Private Cloud Compute) through the Scan Receipt shortcut. It reads the items, tax, tip and total again. People, description, note and category stay as they were. Needs iOS 26 and Apple Intelligence. |
 | **Category & note** | Pick a Splitwise category (guessed from the receipt) and add an optional note, posted as a comment. |
 | **Split** | By item or evenly, with tax and tip shared in proportion. You choose a group, who paid, or several payers. |
 | **Post** | The receipt photo is attached to the expense and the result is checked against Splitwise. **Undo** is one tap. |
@@ -57,6 +58,7 @@ Then tap **Scan receipt**, pick people, check the items and tap **Review → Add
 ## Privacy and data
 
 - **Text recognition** happens on the device.
+- **✨ Re-read** (only when you tap it) sends the receipt photo to Apple's Private Cloud Compute, which Apple says doesn't keep it.
 - **Network:** the only calls go to `secure.splitwise.com`, using your key.
 - **API key:** stored in the iOS Keychain.
 - **Local files**, in Scriptable's local Documents folder: friend cache, draft, last photo and settings. **⚙︎ → Clear saved app data** removes them.
@@ -74,6 +76,7 @@ Everything needed to install, change or verify the project without guessing.
 | `SplitReceipt.js` | The whole app, in one Scriptable script. |
 | `shortcut/Scan Receipt.shortcut` | Signed iOS Shortcut, importable by anyone. |
 | `tests/parser.test.js` | Node tests for the receipt parser, date reader and name casing. |
+| `tests/ai.test.js` | Node tests for reading Apple Intelligence's JSON reply. |
 | `tests/split.test.js` | Node tests for the share maths (rounding, leftover cents, tax-only totals). |
 
 ### Layout of `SplitReceipt.js` (top to bottom)
@@ -115,6 +118,7 @@ Everything needed to install, change or verify the project without guessing.
 | `scriptable:///run/SplitReceipt?mode=manual` | Open with focus on adding items. |
 | `scriptable:///run/SplitReceipt?source=clip` | Sent by the old clipboard shortcut. The app no longer reads the clipboard and asks you to update the shortcut. |
 | `shortcuts://run-shortcut?name=Scan%20Receipt` | Start a scan. |
+| `shortcuts://run-shortcut?name=Scan%20Receipt&input=text&text=reread` | ✨ Re-read the saved photo with Apple Intelligence. |
 
 ### Scan hand-off format
 
@@ -127,10 +131,20 @@ The shortcut passes one text value to Scriptable's **Run Script** action (script
 ```
 
 - **Parameter shapes.** The string, a one-item array of it, or `{text, image}` are all accepted.
+- **Re-read.** With Shortcut Input `reread`, the shortcut first runs the script with `SPLITRECEIPT-PHOTO` (Show When Run off). The script returns the saved photo as base64 via `Script.setShortcutOutput` and shows no UI. The shortcut then decodes it, asks **Use Model** (`is.workflow.actions.askllm`, `WFLLMModel = "Apple Intelligence"`, the Cloud model) for JSON, and runs the script with:
+
+  ```
+  SPLITRECEIPT-AI
+  {"store": "...", "date": "YYYY-MM-DD", "items": [{"name": "...", "qty": 1, "price": 4.5}], "tax": 0, "tip": 0, "total": 0}
+  ```
+
+  The JSON may arrive wrapped in code fences or other text. The app takes the first `{` to the last `}`, drops items without a positive price, and leaves the draft alone if nothing usable is left.
 - **No clipboard.** The app never reads the clipboard for scans. Only the API key field and *Paste receipt text* use paste.
 
 ### Shortcut, if you build it by hand
 
+0. `Text` `[Shortcut Input]`, then `If [Text] is reread`:
+   `Run Script` SplitReceipt with `SPLITRECEIPT-PHOTO` (Show When Run off) → `Base64 Decode [Script Result]` → `Use Cloud model` with `[Base64 Decoded]` and the JSON prompt → `Text` `SPLITRECEIPT-AI`, a new line, `[Response]` → `Run Script` SplitReceipt with `[Text]` → `Stop This Shortcut`. `End If`.
 1. `Choose from Menu` with three options:
    - **Camera** → `Take Photo`;
    - **Photos** → `Select Photos`;
@@ -166,6 +180,7 @@ Base URL: `https://secure.splitwise.com/api/v3.0/`. Auth: `Authorization: Bearer
 ```bash
 node tests/parser.test.js
 node tests/split.test.js
+node tests/ai.test.js
 ```
 
 All tests must print `PASS`. A quick syntax check for the whole script (it uses top-level `await`, like Scriptable):

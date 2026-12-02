@@ -329,6 +329,28 @@ function finish(out) {
   return out;
 }
 
+// Apple Intelligence's reply (from the Scan Receipt shortcut's re-read branch): JSON, maybe
+// wrapped in code fences or chatter. Returns the same shape as parseReceipt(), or null.
+function parseAI(raw) {
+  raw = String(raw || "");
+  const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
+  if (a < 0 || b <= a) return null;
+  let j; try { j = JSON.parse(raw.slice(a, b + 1)); } catch (e) { return null; }
+  if (!j || typeof j !== "object") return null;
+  const num = v => { const n = typeof v === "number" ? v : parseFloat(String(v == null ? "" : v).replace(/[^\d.-]/g, "")); return isFinite(n) ? n : 0; };
+  const items = (Array.isArray(j.items) ? j.items : []).map(i => ({
+    name: String((i && i.name) || "").trim().slice(0, 80),
+    qty: Math.min(50, Math.max(1, Math.round(num(i && i.qty)) || 1)),
+    price: +num(i && i.price).toFixed(2),
+  })).filter(i => i.price > 0).slice(0, 60);
+  if (!items.length) return null;
+  const out = { items, tax: Math.max(0, +num(j.tax).toFixed(2)), tip: Math.max(0, +num(j.tip).toFixed(2)), total: Math.max(0, +num(j.total).toFixed(2)), store: String(j.store || "").trim().slice(0, 60), checked: false };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(j.date || ""))) out.date = j.date;
+  const s = items.reduce((x, i) => x + i.price, 0) + out.tax + out.tip;
+  out.checked = out.total > 0 && Math.abs(s - out.total) < 0.015;
+  return out;
+}
+
 // ─────────────────────────── WIDGET ───────────────────────────
 const fmt = (n, cur) => {
   try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur || "USD" }).format(n); }
@@ -454,6 +476,15 @@ function splitScan(raw) {
 const foundMsg = r => !r.items.length ? "Couldn't find prices — add the items yourself."
   : "Found " + r.items.length + " item" + (r.items.length > 1 ? "s" : "") + (r.checked ? " · ✓ they add up to the receipt" : " · check them against the photo");
 
+// The shortcut's re-read branch asks for the saved photo first: hand it back with no UI.
+const PHOTO_ASK = "SPLITRECEIPT-PHOTO", AI_MARK = "SPLITRECEIPT-AI";
+const rawParam = Array.isArray(args.shortcutParameter) ? args.shortcutParameter.join("\n") : args.shortcutParameter;
+if (typeof rawParam === "string" && rawParam.trim() === PHOTO_ASK) {
+  Script.setShortcutOutput(fm.fileExists(PHOTO) ? fm.readString(PHOTO) : "");
+  Script.complete();
+  return;
+}
+
 let data = null, loadErr = "", refreshing = null;
 const cached = Keychain.contains(KC_SW) ? readJSON(CACHE) : null;
 if (cached && cached.me && cached.people) {
@@ -471,8 +502,14 @@ else if (Keychain.contains(KC_SW)) {
 
 // What did we get launched with?
 let receipt = null, notice = "", photo = "", ocrText = "";
-let incoming = null;
-if (args.shortcutParameter) {
+let incoming = null, ai = null;
+if (typeof rawParam === "string" && rawParam.trimStart().startsWith(AI_MARK)) {
+  ai = parseAI(rawParam.trimStart().slice(AI_MARK.length));
+  notice = !ai ? "Apple Intelligence couldn't read this receipt"
+    : "✨ Apple Intelligence found " + ai.items.length + " item" + (ai.items.length > 1 ? "s" : "") + (ai.checked ? " · ✓ they add up" : " · check them against the photo");
+  if (ai) { ai.keep = true; receipt = ai; }
+}
+else if (args.shortcutParameter) {
   // the scan came straight from the shortcut's Run Script action: nothing touched the clipboard
   incoming = splitScan(args.shortcutParameter);
 }
@@ -494,7 +531,7 @@ if (draft && !incoming && draft.ocr) ocrText = draft.ocr;
 const boot = {
   data, loadErr, receipt, notice, ocr: ocrText, draft, settings, hasPhoto: !!photo,
   // after a scan, carry over who/what the user had already picked
-  carry: !!receipt && !!draft, manual: q.mode === "manual",
+  carry: !!receipt && !!draft, ai: !!ai, manual: q.mode === "manual",
 };
 
 const HTML = String.raw`<!doctype html><html><head>
@@ -681,7 +718,8 @@ input:focus,textarea:focus{border-color:var(--acc)}
 <div class="card hide" id="photoCard">
  <div class="lbl">Receipt</div>
  <div class="photo"><img id="thumb" onclick="viewPhoto()"><div class="t"><b id="photoMsg">Check the items against the photo</b>Tap a name or price below to fix it. In the photo, press and hold text to copy it.</div></div>
- <div class="row2"><button class="pill" id="viewBtn" onclick="viewPhoto()">🔍 View photo · select text</button></div>
+ <div class="row2"><button class="pill" id="viewBtn" onclick="viewPhoto()">🔍 View photo</button><button class="pill hide" id="aiBtn" onclick="act('reread',state())">✨ Re-read</button></div>
+ <div class="hide" id="aiHint" style="font-size:12px;opacity:.6;margin-top:6px">Apple Intelligence · sends the photo to Private Cloud Compute</div>
 </div>
 
 <div class="card">
@@ -782,6 +820,7 @@ var P=[],G=[],ME=0,COL=["#1cc29f","#5b8def","#f6a04d","#e05d8b","#8d6be8","#3fb6
 var sel=[],items=[],ocrTotal=0,ocrTip=0,mode="items",tipPct=null,paidAmt={},hasPhoto=false,ocrText=D.ocr||"",settings=D.settings||{clip:true},last=null;
 function $(i){return document.getElementById(i)}
 function show(id,on){$(id).classList.toggle("hide",!on)}
+function aiShow(on){show("aiBtn",on);show("aiHint",on)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function pp(id){for(var i=0;i<P.length;i++)if(P[i].id===id)return P[i];return{id:id,name:"?",pic:""}}
 function first(id){return id===ME?"You":pp(id).name.split(" ")[0]}
@@ -830,7 +869,7 @@ window.start=function(data,opts){
  $("acAv").setAttribute("style",avStyle(ME));$("acAv").textContent=avTxt(ME);$("acName").textContent=data.me.full||data.me.name;$("acMail").textContent=data.me.email||"";
  $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(g){return"<option value='"+g.id+"'>"+esc(g.name)+"</option>"}).join("");
  resetForm(data.me.cur);
- if(opts.hasPhoto){hasPhoto=true;show("photoCard",true);show("viewBtn",true)}
+ if(opts.hasPhoto){hasPhoto=true;show("photoCard",true);show("viewBtn",true);aiShow(!opts.ai)}
  if(opts.draft)applyDraft(opts.draft,!!opts.receipt);
  if(opts.receipt)loadReceipt(opts.receipt);
  if(opts.draft&&opts.draft.ocr&&!opts.receipt)setOcr(opts.draft.ocr);
@@ -840,7 +879,7 @@ window.start=function(data,opts){
  if(data.offline)setTimeout(function(){toast("Offline — using saved friends",3000)},600);
 };
 function today(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
-function resetForm(cur){$("date").value=today();ocrText="";sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("note").value="";$("cat").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);setMode("items");renderPeople();renderItems()}
+function resetForm(cur){$("date").value=today();ocrText="";sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("note").value="";$("cat").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);aiShow(false);setMode("items");renderPeople();renderItems()}
 var cleared=null;
 function startOver(b){if(!b.classList.contains("armed")){b.classList.add("armed");b.textContent="Tap again to clear";clearTimeout(b._t);b._t=setTimeout(function(){b.classList.remove("armed");b.textContent="🗑 Start over"},3000);return}
  clearTimeout(b._t);b.classList.remove("armed");b.textContent="🗑 Start over";cleared=state();resetForm($("cur").value);show("newBtn",false);act("clearDraft",{keep:true});window.scrollTo(0,0);
@@ -860,8 +899,8 @@ function applyDraft(d,peopleOnly){
 
 /* ───────── receipt / photo ───────── */
 function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||Array.isArray(it.units)))it.units=mkUnits(it);return it}
-window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;$("date").value=r.date||today();$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("");$("cat").value=guessCat((r.store||"")+"\n"+(ocrText||""));$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
-window.clearPhoto=function(){hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
+window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;var k=r.keep;if(!k||!$("date").value)$("date").value=r.date||today();if(!k||!$("desc").value.trim()){$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("")}if(!k||!$("cat").value)$("cat").value=guessCat((r.store||"")+"\n"+(ocrText||""));$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";aiShow(hasPhoto&&!r.checked);setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
+window.clearPhoto=function(){hasPhoto=false;aiShow(false);$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
 window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
 window.setOcr=function(t){ocrText=t||""};
 function scan(){act("scan",state())}
@@ -998,7 +1037,7 @@ function disarm(){[["rsData","Clear saved app data"],["rsKey","Disconnect Splitw
 function confirmReset(what,b){if(!b.dataset.armed){disarm();b.dataset.armed="1";b.querySelector(".tx").firstChild.textContent="Tap again to confirm";return}act("reset",{what:what})}
 
 /* boot */
-if(D.data)start(D.data,{draft:D.draft,receipt:D.receipt,notice:D.notice,manual:D.manual,hasPhoto:D.hasPhoto});
+if(D.data)start(D.data,{draft:D.draft,receipt:D.receipt,notice:D.notice,ai:D.ai,manual:D.manual,hasPhoto:D.hasPhoto});
 else if(D.notice)setTimeout(function(){toast(D.notice,3200)},400);else showConnect(D.loadErr);
 </script></body></html>`;
 
@@ -1075,6 +1114,7 @@ while (open) {
     // so save the split and end: it is restored on the next open. Scan must end anyway, because
     // the shortcut's Run Script step can't start this script while it is still running.
     case "scan": await leave(SCAN_URL, d, true); break;
+    case "reread": await leave(SCAN_URL + "&input=text&text=reread", d, true); break;
     case "paste": {
       const s = splitScan(Pasteboard.paste() || "");
       if (!s.text.trim()) { await js(`toast("Clipboard is empty")`); break; }
