@@ -846,7 +846,7 @@ function applyDraft(d,peopleOnly){
 
 /* ───────── receipt / photo ───────── */
 function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||Array.isArray(it.units)))it.units=mkUnits(it);return it}
-window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;if(r.date)$("date").value=r.date;if(!$("desc").value&&r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("");$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
+window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;$("date").value=r.date||today();$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("");$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
 window.clearPhoto=function(){hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
 window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
 window.setOcr=function(t){ocrText=t||""};
@@ -1044,7 +1044,8 @@ while (open) {
       if (!shown) await js("openViewer('photo')");
       break;
     }
-    case "scan": writeJSON(STATE, { ...d, at: Date.now() }); Safari.open(SCAN_URL); break;
+    // The shortcut's Run Script step can't start this script while it is still running, so end it.
+    case "scan": writeJSON(STATE, { ...d, at: Date.now() }); Safari.open(SCAN_URL); open = false; break;
     case "paste": {
       const s = splitScan(Pasteboard.paste() || "");
       if (!s.text.trim()) { await js(`toast("Clipboard is empty")`); break; }
