@@ -58,11 +58,12 @@ async function swMultipart(path, fields, file) {
 }
 
 async function loadData() {
-  const [me, friends, groups, expenses] = await Promise.all([
+  const [me, friends, groups, expenses, categories] = await Promise.all([
     sw("get_current_user").then(j => j.user),
     sw("get_friends").then(j => j.friends),
     sw("get_groups").then(j => j.groups.filter(g => g.id !== 0)),
     sw("get_expenses?limit=200").then(j => j.expenses || []).catch(() => []),
+    sw("get_categories").then(j => j.categories || []).catch(() => []),
   ]);
   // most recent shared expense per person
   const last = {};
@@ -94,6 +95,8 @@ async function loadData() {
       recent: u.id !== me.id && !!last[u.id],
     })),
     groups: groups.map(g => ({ id: g.id, name: g.name, members: g.members.map(m => m.id) })),
+    // Splitwise's own categories, flattened: {id, name, parent}
+    cats: categories.flatMap(c => (c.subcategories || []).map(s => ({ id: s.id, name: s.name, parent: c.name }))),
     // recent splits for the widget: what, when and how much. Never names.
     splits: expenses.filter(e => !e.deleted_at && !e.payment).slice(0, 8).map(e => ({
       d: e.description || "Expense",
@@ -516,9 +519,6 @@ button{font:inherit;color:inherit;cursor:pointer}
 .big.main{background:#fff;color:#0b7a63}
 .big small{font-weight:500;font-size:12px;opacity:.8}
 .big .ic{font-size:22px}
-.resume{margin:14px 16px 0;background:var(--card);border-radius:18px;padding:14px;display:flex;align-items:center;gap:12px;box-shadow:var(--shadow)}
-.resume div{flex:1;font-size:14px;line-height:1.35}
-.resume b{display:block;font-size:15px}
 .pill{border:0;border-radius:12px;padding:10px 14px;font-weight:700;font-size:14px;background:var(--chip);min-height:44px}
 .pill.go{background:var(--acc);color:#fff}
 .card{background:var(--card);margin:14px 16px;border-radius:20px;padding:16px;box-shadow:var(--shadow)}
@@ -627,6 +627,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .addp{border:1.5px dashed var(--line);background:none;color:var(--acc2);border-radius:20px;padding:8px 14px;font-weight:600;font-size:14px;min-height:38px}
 #pick .people{flex-wrap:wrap;overflow:visible;max-height:52vh;overflow-y:auto;gap:4px 2px}
 .newbtn.armed{background:#e5484d}
+.left{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:60;padding:24px}.left.show{display:flex}.left div{background:var(--card);border-radius:20px;padding:20px;font-size:15px;line-height:1.45;color:var(--mute);max-width:320px}.left b{display:block;color:var(--ink);font-size:17px;margin-bottom:6px}
 .undobar{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 90px);transform:translate(-50%,20px);opacity:0;pointer-events:none;background:#2a3b35;border:1px solid rgba(255,255,255,.18);box-shadow:0 6px 20px rgba(0,0,0,.35);color:#fff;padding:8px 8px 8px 16px;border-radius:14px;font-size:14px;font-weight:600;transition:.3s;z-index:41;display:flex;gap:12px;align-items:center}.undobar.show{transform:translate(-50%,0);opacity:1;pointer-events:auto}.undobar button{border:0;background:#1cc29f;color:#fff;border-radius:10px;padding:7px 14px;font-weight:700}
 .newbtn{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:14px;padding:6px 12px;font-size:13px;font-weight:600;margin-top:12px}
 #viewer .txt{flex:1;overflow:auto;margin-top:calc(env(safe-area-inset-top) + 58px);padding:16px;color:#e8eee9;font:14px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;-webkit-user-select:text;user-select:text}
@@ -676,7 +677,6 @@ input:focus,textarea:focus{border-color:var(--acc)}
  <button class="newbtn hide" id="newBtn" onclick="startOver(this)">🗑 Start over</button>
 </div>
 
-<div class="resume hide" id="resume"><div><b>Pick up where you left off?</b><span id="resumeTxt"></span></div><button class="pill" onclick="discardDraft()">Discard</button><button class="pill go" onclick="resumeDraft()">Resume</button></div>
 
 <div class="card hide" id="photoCard">
  <div class="lbl">Receipt</div>
@@ -687,8 +687,9 @@ input:focus,textarea:focus{border-color:var(--acc)}
 <div class="card">
  <div class="lbl">Details</div>
  <input id="desc" placeholder="What was it for?" oninput="changed()">
+ <input id="note" placeholder="Note (optional), added as a comment" maxlength="200" style="margin-top:10px" oninput="changed()">
  <div class="grid"><select id="group" onchange="pickGroup()"><option value="0">No group</option></select><input id="cur" maxlength="3" style="text-transform:uppercase;text-align:center" oninput="calc()"></div>
- <div style="margin-top:10px"><input id="date" type="date" onchange="calc()"></div>
+ <div class="grid" style="grid-template-columns:1fr 1fr"><select id="cat" onchange="changed()"></select><input id="date" type="date" onchange="calc()"></div>
 </div>
 
 <div class="card">
@@ -744,13 +745,13 @@ input:focus,textarea:focus{border-color:var(--acc)}
  <div class="acct"><div class="av" id="acAv"></div><div><b id="acName"></b><div class="mini" id="acMail" style="margin:2px 0 0"></div></div></div>
  <button class="set" onclick="act('refresh')"><span class="ic">↻</span><span>Refresh friends & groups</span></button>
  <div class="sec">Scanning</div>
- <button class="set" onclick="act('install')"><span class="ic">⤓</span><span>Install / update the shortcut<small>If nothing opens, find it in Files → Downloads</small></span></button>
+ <button class="set" onclick="act('install',state())"><span class="ic">⤓</span><span>Install / update the shortcut<small>If nothing opens, find it in Files → Downloads</small></span></button>
  <button class="set" onclick="act('paste')"><span class="ic">📄</span><span>Paste receipt text…<small>Text you copied from anywhere</small></span></button>
  <button class="set" onclick="toggleSet('attach')"><span class="ic">📎</span><span>Attach photo to Splitwise<small>Uploaded with the expense</small></span><span class="sw" id="sw_attach"></span></button>
  <div class="sec">Widget</div>
  <div class="set"><span class="ic">▦</span><span>Small widget tap<small>Medium and large have both buttons</small></span><span class="seg"><button id="tap_scan" onclick="setTap('scan')">Scan</button><button id="tap_open" onclick="setTap('open')">App</button></span></div>
  <div class="sec">Permissions</div>
- <button class="set" onclick="act('iosSettings')"><span class="ic">📋</span><span>Paste permission<small>iOS Settings → Paste from Other Apps → Allow</small></span><span class="go">↗</span></button>
+ <button class="set" onclick="act('iosSettings',state())"><span class="ic">📋</span><span>Paste permission<small>iOS Settings → Paste from Other Apps → Allow</small></span><span class="go">↗</span></button>
  <div class="sec">Danger zone</div>
  <button class="set danger" id="rsData" onclick="confirmReset('data',this)"><span class="ic">🧹</span><span class="tx">Clear saved app data<small>Drafts, photo and cached friends. Your key stays.</small></span></button>
  <button class="set danger" id="rsKey" onclick="confirmReset('key',this)"><span class="ic">🔑</span><span class="tx">Disconnect Splitwise<small>Removes the API key from this phone</small></span></button>
@@ -772,6 +773,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
  <button class="pill" id="undoBtn" onclick="this.disabled=true;this.textContent='Undoing…';act('undo')">↩︎ Undo</button>
  <button class="pill" onclick="newSplit()">Start another split</button></div>
 <div class="toast" id="toast"></div>
+<div class="left" id="leftMsg"><div><b>Your split is saved</b>Close this screen (✕ at the top) and open SplitReceipt again to carry on.</div></div>
 <div class="undobar" id="undoBar">Split cleared<button onclick="undoClear()">Undo</button></div>
 
 <script>
@@ -805,12 +807,23 @@ window.connectFailed=function(m){$("kgo").disabled=false;$("kgo").textContent="C
 /* ───────── boot / reset ───────── */
 var sending=false;
 // fresh friends and groups arrived after start(): update the lists, never the form
-window.refreshData=function(data){P=data.people;G=data.groups;var g=$("group").value;
+var CATS=[];
+function renderCats(cats){CATS=cats||[];var v=$("cat").value,groups={};CATS.forEach(function(c){(groups[c.parent]=groups[c.parent]||[]).push(c)});
+ $("cat").innerHTML="<option value=''>Category</option>"+Object.keys(groups).map(function(g){return"<optgroup label='"+esc(g)+"'>"+groups[g].map(function(c){return"<option value='"+c.id+"'>"+esc(c.name)+"</option>"}).join("")+"</optgroup>"}).join("");
+ if(v)$("cat").value=v}
+// guess a category from the store name and receipt text; names come from the account's own list
+var CAT_GUESS=[[/restaurant|cafe|caf\u00e9|grill|kitchen|pizza|burger|taco|sushi|dosa|biryani|chutney|bistro|bar\b|diner|coffee|bakery|tip|gratuity|server|table/i,/dining|restaurant/i],
+ [/grocery|groceries|market|kroger|publix|walmart|costco|aldi|trader joe|whole foods|target|safeway|patel/i,/grocer/i],
+ [/\bgas\b|fuel|shell|chevron|exxon|bp\b|gallons?/i,/gas|fuel/i]];
+function guessCat(text){for(var i=0;i<CAT_GUESS.length;i++)if(CAT_GUESS[i][0].test(text)){var c=CATS.filter(function(c){return CAT_GUESS[i][1].test(c.name)})[0];if(c)return c.id}
+ var g=CATS.filter(function(c){return/^general$/i.test(c.name)})[0];return g?g.id:""}
+function catName(){var o=$("cat").selectedOptions[0];return o&&o.value?o.text:""}
+window.refreshData=function(data){renderCats(data.cats);P=data.people;G=data.groups;var g=$("group").value;
  $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(x){return"<option value='"+x.id+"'>"+esc(x.name)+"</option>"}).join("");
  $("group").value=G.some(function(x){return String(x.id)===g})?g:"0";renderPeople()};
 window.start=function(data,opts){
  opts=opts||{};
- P=data.people;G=data.groups;ME=data.me.id;
+ P=data.people;G=data.groups;ME=data.me.id;renderCats(data.cats);
  $("connect").style.display="none";show("main",true);
  var me=pp(ME);$("hello").textContent="Hi, "+(data.me.name||"there")+" 👋";
  $("meAv").setAttribute("style",me.pic?"background-image:url("+me.pic+")":"");$("meAv").textContent=me.pic?"":ini(data.me.name||"?");
@@ -827,7 +840,7 @@ window.start=function(data,opts){
  if(data.offline)setTimeout(function(){toast("Offline — using saved friends",3000)},600);
 };
 function today(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
-function resetForm(cur){$("date").value=today();ocrText="";sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);show("resume",false);setMode("items");renderPeople();renderItems()}
+function resetForm(cur){$("date").value=today();ocrText="";sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("note").value="";$("cat").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);setMode("items");renderPeople();renderItems()}
 var cleared=null;
 function startOver(b){if(!b.classList.contains("armed")){b.classList.add("armed");b.textContent="Tap again to clear";clearTimeout(b._t);b._t=setTimeout(function(){b.classList.remove("armed");b.textContent="🗑 Start over"},3000);return}
  clearTimeout(b._t);b.classList.remove("armed");b.textContent="🗑 Start over";cleared=state();resetForm($("cur").value);show("newBtn",false);act("clearDraft",{keep:true});window.scrollTo(0,0);
@@ -836,27 +849,23 @@ function undoClear(){var u=$("undoBar");u.classList.remove("show");if(!cleared)r
 function newSplit(){$("done").style.display="none";resetForm($("cur").value);show("newBtn",false);act("clearDraft");window.scrollTo(0,0)}
 
 /* ───────── drafts (autosaved, so an accidental close loses nothing) ───────── */
-function state(){return{ocr:ocrText,date:$("date").value,sel:sel,items:items,desc:$("desc").value,group:$("group").value,payer:$("payer").value,cur:$("cur").value,mode:mode,tax:$("tax").value,tip:$("tip").value,even:$("evenAmt").value,paid:paidAmt,ocrTotal:ocrTotal,ocrTip:ocrTip,hasPhoto:hasPhoto}}
+function state(){return{ocr:ocrText,date:$("date").value,sel:sel,items:items,desc:$("desc").value,note:$("note").value,cat:$("cat").value,group:$("group").value,payer:$("payer").value,cur:$("cur").value,mode:mode,tax:$("tax").value,tip:$("tip").value,even:$("evenAmt").value,paid:paidAmt,ocrTotal:ocrTotal,ocrTip:ocrTip,hasPhoto:hasPhoto}}
 var saveT=null;function changed(){var has=items.length||sel.length>1||$("desc").value||$("evenAmt").value||hasPhoto;show("newBtn",!!has);clearTimeout(saveT);saveT=setTimeout(function(){if(has)act("draft",state())},500)}
-var pendingDraft=null;
-function offerDraft(d){if(!((d.items||[]).length||(d.sel||[]).length>1||d.desc||d.even)){act('clearDraft');return}pendingDraft=d;var n=(d.items||[]).length;$("resumeTxt").textContent=(d.desc||"Untitled split")+" · "+(n?n+" item"+(n>1?"s":""):"no items")+" · "+((d.sel||[]).length)+" people";show("resume",true)}
-function resumeDraft(){if(pendingDraft)applyDraft(pendingDraft,false);show("resume",false);if(pendingDraft&&pendingDraft.hasPhoto)act("loadPhoto");pendingDraft=null}
-function discardDraft(){pendingDraft=null;show("resume",false);act("clearDraft")}
 function applyDraft(d,peopleOnly){
  sel=(d.sel||[ME]).filter(function(id){return id===ME||P.some(function(p){return p.id===id})});meFirst();
- $("desc").value=d.desc||"";$("group").value=d.group||"0";$("cur").value=d.cur||$("cur").value;if(d.date)$("date").value=d.date;
+ $("desc").value=d.desc||"";$("note").value=d.note||"";$("cat").value=d.cat||"";$("group").value=d.group||"0";$("cur").value=d.cur||$("cur").value;if(d.date)$("date").value=d.date;
  if(!peopleOnly){items=(d.items||[]).map(normItem);$("tax").value=d.tax||"";$("tip").value=d.tip||"";$("evenAmt").value=d.even||"";paidAmt=d.paid||{};ocrTotal=d.ocrTotal||0;ocrTip=d.ocrTip||0;setMode(d.mode||"items")}
  renderPeople();if(d.payer)$("payer").value=d.payer;payerChanged();renderItems();
 }
 
 /* ───────── receipt / photo ───────── */
 function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||Array.isArray(it.units)))it.units=mkUnits(it);return it}
-window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;$("date").value=r.date||today();$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("");$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
+window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;$("date").value=r.date||today();$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("");$("cat").value=guessCat((r.store||"")+"\n"+(ocrText||""));$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
 window.clearPhoto=function(){hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
 window.setPhoto=function(b64){var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
 window.setOcr=function(t){ocrText=t||""};
 function scan(){act("scan",state())}
-function manual(){show("resume",false);setMode("items");if(!items.length)addItem();else document.getElementById("itemsCard").scrollIntoView({behavior:"smooth"})}
+function manual(){setMode("items");if(!items.length)addItem();else document.getElementById("itemsCard").scrollIntoView({behavior:"smooth"})}
 /* in-page viewer: WebKit Live Text works on the <img> (press and hold text); Quick Look in Scriptable has no Live Text */
 function viewPhoto(){if(hasPhoto)openViewer()}
 /* in-page viewer (used when the native Quick Look viewer is unavailable) */
@@ -927,7 +936,7 @@ function renderTips(){$("tips").innerHTML=[0,15,18,20,25].map(function(p){return
 function setTip(p){tipPct=p;$("tip").value=p?r2(subtotal()*p/100).toFixed(2):"";calc()}
 
 /* ───────── money ───────── */
-function split(total,ids,weights,payer){var cents=Math.round(total*100),sumW=weights.reduce(function(a,b){return a+b},0),out={},acc=0;ids.forEach(function(id,k){out[id]=sumW?Math.floor(cents*weights[k]/sumW):0;acc+=out[id]});var order=[payer].concat(ids.filter(function(i){return i!==payer})).filter(function(i){return weights[ids.indexOf(i)]>0});for(var j=0;acc<cents&&order.length;j++){out[order[j%order.length]]++;acc++}Object.keys(out).forEach(function(k){out[k]/=100});return out}
+function split(total,ids,weights,payer){if(!weights.some(function(w){return w>0}))weights=ids.map(function(){return 1});var cents=Math.round(total*100),sumW=weights.reduce(function(a,b){return a+b},0),out={},acc=0;ids.forEach(function(id,k){out[id]=sumW?Math.floor(cents*weights[k]/sumW):0;acc+=out[id]});var order=[payer].concat(ids.filter(function(i){return i!==payer})).filter(function(i){return weights[ids.indexOf(i)]>0});for(var j=0;acc<cents&&order.length;j++){out[order[j%order.length]]++;acc++}Object.keys(out).forEach(function(k){out[k]/=100});return out}
 function compute(){
  var multi=$("payer").value==="multi",payer=multi?ME:(+$("payer").value||ME),c;
  if(mode==="even"){var t=r2(parseFloat($("evenAmt").value)||0);c={owed:split(t,sel,sel.map(function(){return 1}),payer),total:t,payer:payer,sub:t}}
@@ -950,16 +959,17 @@ function calc(){
  var warns=[],un=items.filter(function(i){return i.price&&!assigned(i)}).length;
  if(mode==="items"&&un)warns.push(un+" item"+(un>1?"s aren't":" isn't")+" assigned to anyone");
  var onReceipt=r2(c.sub+(parseFloat($("tax").value)||0)+ocrTip);if(mode==="items"&&ocrTotal&&Math.abs(ocrTotal-onReceipt)>0.01)warns.push("The receipt says "+money(ocrTotal)+" but items + tax come to "+money(onReceipt)+".");
- $("warn").innerHTML=warns.map(esc).join("<br>");show("warn",warns.length>0);
  var cur=($("cur").value||"").trim(),curBad=!/^[A-Za-z]{3}$/.test(cur);if(curBad)warns.push("Currency should be a 3-letter code like USD or INR.");
  var g=G.filter(function(g){return g.id==$("group").value})[0],out=g?sel.filter(function(id){return g.members.indexOf(id)<0}):[];
  if(out.length)warns.push(out.map(first).join(", ")+(out.length>1?" aren't":" isn't")+" in "+g.name+". Pick No group or remove them.");
  if(c.total<0)warns.push("The total can't be negative.");
+ var neg=sel.filter(function(id){return(c.owed[id]||0)<0});
+ if(neg.length)warns.push(neg.map(first).join(", ")+(neg.length>1?"'s shares are":"'s share is")+" below zero. Move the discount to more people.");
  $("warn").innerHTML=warns.map(esc).join("<br>");show("warn",warns.length>0);
  var left=r2(c.total-c.paidSum),paidBad=c.multi&&Math.abs(left)>0.005;
  if(c.multi&&$("paidLeft"))$("paidLeft").textContent=paidBad?(left>0?money(left)+" still to assign":money(-left)+" too much"):"✓ Adds up to "+money(c.total);
- $("go").disabled=sending||c.total<=0||sel.length<2||(mode==="items"&&un>0)||paidBad||curBad||out.length>0;
- $("go").textContent=sending?"Adding…":sel.length<2?"Pick a friend":c.total<=0?"Add items":paidBad?"Fix who paid":(curBad||out.length)?"Fix the warning":"Review";
+ $("go").disabled=sending||c.total<=0||sel.length<2||(mode==="items"&&un>0)||paidBad||curBad||out.length>0||neg.length>0;
+ $("go").textContent=sending?"Adding…":sel.length<2?"Pick a friend":c.total<=0?"Add items":paidBad?"Fix who paid":(curBad||out.length||neg.length)?"Fix the warning":"Review";
  changed();
 }
 
@@ -967,13 +977,13 @@ function calc(){
 function closeSheets(){["rev","settings","pick"].forEach(function(id){$(id).classList.remove("show")});$("revBg").classList.remove("show");disarm()}
 function review(){var c=compute();last=c;
  $("shTitle").textContent=$("desc").value||"Receipt split";
- $("shSub").textContent=money(c.total)+" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"");
+ $("shSub").textContent=money(c.total)+" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"")+(catName()?" · "+catName():"")+($("note").value.trim()?" · “"+$("note").value.trim()+"”":"");
  $("shList").innerHTML=sel.map(function(id){var net=r2((c.paid[id]||0)-(c.owed[id]||0));return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(id===ME?"You":pp(id).name)+"<br><small>share "+money(c.owed[id]||0)+(c.paid[id]?" · paid "+money(c.paid[id]):"")+"</small></span><b style='color:"+(Math.abs(net)<0.005?"var(--mute)":net>0?"var(--acc2)":"var(--neg)")+"'>"+(Math.abs(net)<0.005?"settled":(net>0?"gets back ":"owes ")+money(Math.abs(net)))+"</b></div>"}).join("");
  $("rev").classList.add("show");$("revBg").classList.add("show")}
 function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?sel.filter(function(id){return i.units[id]}).map(function(id){return first(id)+" "+i.units[id]}).join(", "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
  if(mode==="items"){var tx=parseFloat($("tax").value)||0,tp=parseFloat($("tip").value)||0;if(tx)details+="\nTax "+tx.toFixed(2);if(tp)details+="\nTip "+tp.toFixed(2)}
  closeSheets();$("go").disabled=true;$("go").textContent="Adding…";
- act("submit",{hasPhoto:hasPhoto,date:$("date").value,desc:$("desc").value.trim()||"Receipt split",cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details+"\n— via SplitReceipt"})}
+ act("submit",{hasPhoto:hasPhoto,date:$("date").value,desc:$("desc").value.trim()||"Receipt split",note:$("note").value.trim(),cat:+$("cat").value||0,cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details+"\n— via SplitReceipt"})}
 window.sent=function(ok,msg){sending=false;if(ok){$("doneSub").textContent=msg;$("doneCheck").textContent="Checking Splitwise…";$("doneCheck").style.color="";$("undoBtn").disabled=false;$("undoBtn").textContent="↩︎ Undo";document.querySelector(".done h2").textContent="Added to Splitwise";document.querySelector(".done .ck").textContent="✓";$("done").style.display="flex"}else{toast(msg+" Your split is saved, so you can try again.",5000);calc()}};
 window.verified=function(ok,msg){var e=$("doneCheck");e.textContent=msg;e.style.color=ok?"var(--acc2)":"var(--neg)"};
 window.undone=function(ok,msg){var b=$("undoBtn");b.textContent=msg;if(ok){document.querySelector(".done h2").textContent="Expense removed";document.querySelector(".done .ck").textContent="↩︎"}else b.disabled=false};
@@ -1011,6 +1021,14 @@ if (ocrText) await js("setOcr(" + J(ocrText) + ")");
 let fresh = null;
 if (refreshing) refreshing.then(r => { fresh = r; });
 
+// Leaving for another app: when a scan started this script the link only opens once the script
+// ends, and in either mode the script can stall while the app is in the background. So save the
+// split, end the script and ask for a reopen; the split and photo restore automatically.
+const leave = async (url, draft, quiet) => {
+  if (draft && Object.keys(draft).length) writeJSON(STATE, { ...draft, at: Date.now() });
+  if (!quiet) await js("closeSheets();$('leftMsg').classList.add('show')");
+  Safari.open(url); open = false;
+};
 const dropFiles = (...files) => files.forEach(f => { if (fm.fileExists(f)) fm.remove(f); });
 
 while (open) {
@@ -1031,7 +1049,7 @@ while (open) {
   const d = msg.data || {};
 
   switch (msg.a) {
-    case "openApps": Safari.open("https://secure.splitwise.com/apps"); break;
+    case "openApps": await Safari.openInApp("https://secure.splitwise.com/apps", false); break;
     case "pasteKey": await js("keyPasted(" + J((Pasteboard.paste() || "").trim()) + ")"); break;
     case "connect": {
       Keychain.set(KC_SW, d.key);
@@ -1051,25 +1069,12 @@ while (open) {
       if (fm.fileExists(bak)) { dropFiles(PHOTO); fm.move(bak, PHOTO); photo = fm.readString(PHOTO); await js("setPhoto(" + J(photo) + ")"); }
       break;
     }
-    case "github": Safari.open("https://github.com/hsjeevan/SplitReceipt"); break;
+    case "github": await Safari.openInApp("https://github.com/hsjeevan/SplitReceipt", false); break;
     case "loadPhoto": if (fm.fileExists(PHOTO)) await js("setPhoto(" + J(fm.readString(PHOTO)) + ")"); break;
-    case "view": {
-      // Native Quick Look: pinch-zoom, Live Text selection and its own Done button.
-      // A file path gets iOS's file previewer, which has Live Text: select and copy text right on the photo.
-      let shown = false;
-      try {
-        const b64 = photo || (fm.fileExists(PHOTO) ? fm.readString(PHOTO) : "");
-        if (b64) {
-          const tmp = FileManager.local().joinPath(FileManager.local().temporaryDirectory(), "Receipt.jpg");
-          FileManager.local().write(tmp, Data.fromBase64String(b64));
-          await QuickLook.present(tmp, true); shown = true;
-        }
-      } catch (e) { shown = false; }
-      if (!shown) await js("openViewer('photo')");
-      break;
-    }
-    // The shortcut's Run Script step can't start this script while it is still running, so end it.
-    case "scan": writeJSON(STATE, { ...d, at: Date.now() }); Safari.open(SCAN_URL); open = false; break;
+    // Links to other apps open only once this script ends (always so when a scan started it),
+    // so save the split and end: it is restored on the next open. Scan must end anyway, because
+    // the shortcut's Run Script step can't start this script while it is still running.
+    case "scan": await leave(SCAN_URL, d, true); break;
     case "paste": {
       const s = splitScan(Pasteboard.paste() || "");
       if (!s.text.trim()) { await js(`toast("Clipboard is empty")`); break; }
@@ -1080,33 +1085,37 @@ while (open) {
       break;
     }
     case "setting": Object.assign(settings, d); writeJSON(SETTINGS, settings); break;
-    case "iosSettings": Safari.open("app-settings:"); break;
-    case "install": Safari.open(INSTALL_URL); break;
+    case "iosSettings": await leave("app-settings:", d); break;
+    case "install": await leave(INSTALL_URL, d); break;
     case "refresh":
-      try { data = await loadData(); await js("closeSheets();P=" + J(data.people) + ";G=" + J(data.groups) + ";renderPeople();toast('Friends & groups refreshed')"); }
+      try { data = await loadData(); await js("closeSheets();refreshData(" + J(data) + ");toast('Friends & groups refreshed')"); }
       catch (e) { await js("toast(" + J("Couldn't refresh: " + (e.message || e)) + ")"); }
       break;
     case "reset":
       dropFiles(CACHE, STATE, PHOTO, SETTINGS); photo = ""; Object.assign(settings, { attach: true, smallTap: "scan" });
       if (d.what === "key") { Keychain.remove(KC_SW); data = null; await js("showConnect();toast('Disconnected from Splitwise')"); }
       else {
-        try { data = await loadData(); } catch (e) {}
-        await js("closeSheets();start(" + J(data) + ",{notice:'App data cleared'})");
+        let note = "App data cleared";
+        try { data = await loadData(); } catch (e) { note = "App data cleared · couldn't refresh friends"; }   // keep the data in memory
+        await js("closeSheets();start(" + J(data) + ",{notice:" + J(note) + "})");
       }
       break;
     case "undo":
       try {
         const r = lastId ? await sw("delete_expense/" + lastId, {}) : { success: false };
+        if (r.success) lastId = null;
         await js(`undone(${!!r.success}, ${J(r.success ? "Removed from Splitwise" : "Couldn't undo")})`);
       } catch (e) { await js(`undone(false, ${J("Couldn't undo: " + (e.message || e))})`); }
       break;
-    case "open": Safari.open("splitwise://"); break;
-    case "openweb": Safari.open("https://secure.splitwise.com/#/all"); break;
+    case "open": await leave("splitwise://"); break;
+    // web pages open inside the app, so they work in every launch mode and Done comes back here
+    case "openweb": await Safari.openInApp("https://secure.splitwise.com/#/all", false); break;
     case "submit": {
       const paid = d.paid;
       const ids = Object.keys(d.owed).map(Number).filter(id => d.owed[id] > 0 || paid[id] > 0);
       const body = { cost: d.total.toFixed(2), description: d.desc, details: d.details, currency_code: d.cur, group_id: d.group || 0, split_equally: false };
       if (d.date) body.date = d.date + "T12:00:00Z";
+      if (d.cat) body.category_id = d.cat;
       ids.forEach((id, i) => {
         body[`users__${i}__user_id`] = id;
         body[`users__${i}__paid_share`] = (paid[id] || 0).toFixed(2);
@@ -1125,8 +1134,10 @@ while (open) {
         if (res.errors && Object.keys(res.errors).length) throw new Error(J(res.errors));
         const newId = res.expenses && res.expenses[0] && res.expenses[0].id;
         if (attach === "retry" && newId) { try { await swMultipart("update_expense/" + newId, {}, file); attach = "ok"; } catch (e) { attach = "failed"; } }
-        dropFiles(STATE, PHOTO);
+        dropFiles(STATE, PHOTO); photo = "";
         lastId = res.expenses && res.expenses[0] && res.expenses[0].id;
+        let noteMsg = "";
+        if (d.note && lastId) { try { await sw("create_comment", { expense_id: lastId, content: d.note }); } catch (e) { noteMsg = " · note not added"; } }
         const others = ids.filter(id => id !== data.me.id).length;
         await js(`sent(true, ${J(fmt(d.total, d.cur) + " split with " + others + " " + (others === 1 ? "person" : "people"))})`);
         try {
@@ -1134,7 +1145,7 @@ while (open) {
           const ok = e && !e.deleted_at && Math.abs(parseFloat(e.cost) - d.total) < 0.005 && e.users.length === ids.length;
           const hasReceipt = !!(e && e.receipt && e.receipt.original);
           const note = !file ? "" : hasReceipt ? " · 📎 receipt attached" : " · posted without the photo";
-          await js(`verified(${ok}, ${J((ok ? "✓ Verified in Splitwise (#" + lastId + ")" : "Posted, but Splitwise shows different details") + note)})`);
+          await js(`verified(${ok}, ${J((ok ? "✓ Verified in Splitwise (#" + lastId + ")" : "Posted, but Splitwise shows different details") + note + noteMsg)})`);
         } catch (e) { await js(`verified(false, "Posted, but couldn't re-check it")`); }
       } catch (e) { await js(`sent(false, ${J("Couldn't add: " + (e.message || e))})`); }
       break;

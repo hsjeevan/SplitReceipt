@@ -43,6 +43,7 @@ Then tap **Scan receipt**, pick people, check the items and tap **Review → Add
 | **Quantities** | `2 Dosa` or `Naan x3` gets a ×qty stepper. Split by count: of 5, you take 2 and a friend takes 3. |
 | **Store and date** | Read from the receipt. Both can be edited. |
 | **Check against the photo** | **View photo** opens the receipt. Pinch or double-tap to zoom, and press and hold to select and copy text (Live Text). |
+| **Category & note** | Pick a Splitwise category (guessed from the receipt) and add an optional note, posted as a comment. |
 | **Split** | By item or evenly, with tax and tip shared in proportion. You choose a group, who paid, or several payers. |
 | **Post** | The receipt photo is attached to the expense and the result is checked against Splitwise. **Undo** is one tap. |
 | **Drafts** | Saved as you go (photo included) and restored automatically for 12 hours. |
@@ -73,6 +74,7 @@ Everything needed to install, change or verify the project without guessing.
 | `SplitReceipt.js` | The whole app, in one Scriptable script. |
 | `shortcut/Scan Receipt.shortcut` | Signed iOS Shortcut, importable by anyone. |
 | `tests/parser.test.js` | Node tests for the receipt parser, date reader and name casing. |
+| `tests/split.test.js` | Node tests for the share maths (rounding, leftover cents, tax-only totals). |
 
 ### Layout of `SplitReceipt.js` (top to bottom)
 
@@ -155,6 +157,7 @@ Base URL: `https://secure.splitwise.com/api/v3.0/`. Auth: `Authorization: Bearer
 - **`create_expense`:**
   - Fields: `cost`, `description`, `details`, `currency_code`, `group_id`, `date`, and `users__N__user_id` / `paid_share` / `owed_share`.
   - Sent as multipart when it includes the `receipt` file.
+- **`get_categories`:** the category list. **`create_comment`:** posts the note.
 - **`get_expense/{id}`:** confirms the expense after posting.
 - **`delete_expense/{id}`:** Undo.
 
@@ -162,6 +165,7 @@ Base URL: `https://secure.splitwise.com/api/v3.0/`. Auth: `Authorization: Bearer
 
 ```bash
 node tests/parser.test.js
+node tests/split.test.js
 ```
 
 All tests must print `PASS`. A quick syntax check for the whole script (it uses top-level `await`, like Scriptable):
