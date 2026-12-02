@@ -2,19 +2,14 @@
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-green; icon-glyph: receipt;
 // ─────────────────────────────────────────────────────────────
-//  SplitReceipt — scan a receipt with Apple OCR, split it, post to Splitwise
+//  SplitReceipt: scan a receipt with Apple OCR, split it, post it to Splitwise.
+//  https://github.com/hsjeevan/SplitReceipt
 //
-//  ONE-TIME SETUP
-//  1. Splitwise API key: secure.splitwise.com/apps → Register your application → API key
-//     (the script asks for it on first run and keeps it in the Keychain).
-//  2. Shortcut named exactly "Scan Receipt":
-//       Choose from Menu  ── Camera → Take Photo   |   Photos → Select Photos
-//       Extract Text from [Menu Result]
-//       Copy [Extracted Text] to Clipboard
-//       Open URLs:  scriptable:///run/SplitReceipt?source=clip
-//  3. Widget: add a Scriptable widget (any size) → Script: SplitReceipt.
+//  Made by hsjeevan. © 2026 hsjeevan. All rights reserved.
+//  Released under the MIT License (see LICENSE).
 //
-//  Reset the saved key: run with  scriptable:///run/SplitReceipt?reset=1
+//  Setup: see the README. The app walks you through the Splitwise key on first run,
+//  and Settings → Install / update adds the "Scan Receipt" shortcut.
 // ─────────────────────────────────────────────────────────────
 
 const KC_SW = "splitreceipt_splitwise_key";
@@ -84,6 +79,10 @@ async function loadData() {
   groups.sort((a, b) => (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0));
   const cur = me.default_currency || "USD";
   const bal = f => (f.balance || []).filter(b => b.currency_code === cur).reduce((s, b) => s + parseFloat(b.amount), 0);
+  const mine = e => (e.users || []).find(u => (u.user_id || (u.user && u.user.id)) === me.id) || {};
+  const now = new Date();
+  const thisMonth = expenses.filter(e => { const d = new Date(e.date || e.created_at);
+    return !e.deleted_at && !e.payment && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); });
   const data = {
     me: { id: me.id, name: me.first_name, full: [me.first_name, me.last_name].filter(Boolean).join(" "),
       email: (me.email || "").replace(/^(.).*?(.)?@/, (m, a, b) => a + "•••" + (b || "") + "@"), cur },
@@ -95,14 +94,16 @@ async function loadData() {
       recent: u.id !== me.id && !!last[u.id],
     })),
     groups: groups.map(g => ({ id: g.id, name: g.name, members: g.members.map(m => m.id) })),
-    // recent splits for the widget: what and with whom, never amounts
+    // recent splits for the widget: what, when and how much. Never names.
     splits: expenses.filter(e => !e.deleted_at && !e.payment).slice(0, 8).map(e => ({
       d: e.description || "Expense",
       t: Date.parse(e.date || e.created_at) || 0,
-      who: (e.users || []).map(u => u.user || {}).filter(u => u.id && u.id !== me.id).map(u => u.first_name).filter(Boolean),
+      a: +parseFloat(e.cost || 0).toFixed(2),
+      c: e.currency_code || cur,
+      n: +parseFloat(mine(e).net_balance || 0).toFixed(2),
     })),
-    month: expenses.filter(e => !e.deleted_at && !e.payment && new Date(e.date || e.created_at).getMonth() === new Date().getMonth()
-      && new Date(e.date || e.created_at).getFullYear() === new Date().getFullYear()).length,
+    month: thisMonth.length,
+    spent: +thisMonth.filter(e => (e.currency_code || cur) === cur).reduce((t, e) => t + parseFloat(mine(e).owed_share || 0), 0).toFixed(2),
     at: Date.now(),
   };
   writeJSON(CACHE, data);
@@ -342,7 +343,8 @@ async function buildWidget() {
   g.locations = [0, 1];
   w.backgroundGradient = g;
   w.setPadding(14, 14, 14, 14);
-  w.url = OPEN_URL;   // tapping the widget opens the app; scanning only happens from the Scan button
+  const smallScan = (readJSON(SETTINGS) || {}).smallTap !== "open";
+  w.url = OPEN_URL;   // medium/large: the background opens the app; the buttons scan or add
   w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
   const MUTED = new Color("#8fb8ab");
 
@@ -363,7 +365,7 @@ async function buildWidget() {
     const d = Math.floor((Date.now() - ts) / 864e5);
     return d <= 0 ? "today" : d === 1 ? "yesterday" : d < 7 ? d + "d ago" : d < 35 ? Math.floor(d / 7) + "w ago" : new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" });
   };
-  const withWho = s => s.who.length ? "with " + (s.who.length > 2 ? s.who.slice(0, 2).join(", ") + " +" + (s.who.length - 2) : s.who.join(" & ")) : "just you";
+  const money = (v, c) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: c || "USD" }).format(v); } catch (e) { return (c || "") + " " + v.toFixed(2); } };
   const button = (parent, label, symbol, url, primary) => {
     const b = parent.addStack(); b.centerAlignContent();
     b.setPadding(7, 10, 7, 10); b.cornerRadius = 12;
@@ -374,41 +376,37 @@ async function buildWidget() {
     const tx = b.addText(label); tx.font = Font.semiboldSystemFont(12); tx.textColor = Color.white(); tx.lineLimit = 1;
     return b;
   };
-  const showNames = (readJSON(SETTINGS) || {}).widgetNames !== false;
   const splitRow = (parent, s) => {
-    const r = parent.addStack(); r.layoutVertically();
-    const n = r.addText(s.d); n.font = Font.semiboldSystemFont(13); n.textColor = Color.white(); n.lineLimit = 1;
-    const m = r.addText((showNames ? withWho(s) + " · " : "") + ago(s.t)); m.font = Font.systemFont(11); m.textColor = MUTED; m.lineLimit = 1;
-  };
-  const avatars = (parent, people) => {
     const r = parent.addStack(); r.centerAlignContent();
-    people.forEach((p, i) => {
-      const col = r.addStack(); col.layoutVertically(); col.centerAlignContent();
-      const dot = col.addStack(); dot.size = new Size(30, 30); dot.cornerRadius = 15; dot.centerAlignContent();
-      dot.backgroundColor = new Color(COLORS[(i + 1) % COLORS.length]);
-      const inl = dot.addText(p.name.split(" ").map(x => x[0]).join("").slice(0, 2).toUpperCase());
-      inl.font = Font.boldSystemFont(11); inl.textColor = Color.white();
-      col.addSpacer(3);
-      const nm = col.addText(p.name.split(" ")[0]); nm.font = Font.systemFont(10); nm.textColor = MUTED; nm.lineLimit = 1;
-      r.addSpacer(10);
-    });
+    const l = r.addStack(); l.layoutVertically();
+    const n = l.addText(s.d); n.font = Font.semiboldSystemFont(13); n.textColor = Color.white(); n.lineLimit = 1;
+    const m = l.addText(ago(s.t)); m.font = Font.systemFont(11); m.textColor = MUTED; m.lineLimit = 1;
+    r.addSpacer();
+    const v = r.addStack(); v.layoutVertically();
+    const tot = v.addText(money(s.a || 0, s.c)); tot.font = Font.semiboldRoundedSystemFont(13); tot.textColor = Color.white(); tot.rightAlignText();
+    if (s.n) { const nt = v.addText((s.n > 0 ? "+" : "−") + money(Math.abs(s.n), s.c)); nt.font = Font.mediumSystemFont(10); nt.rightAlignText();
+      nt.textColor = new Color(s.n > 0 ? "#1cc29f" : "#ff8a80"); }
   };
   const splits = data.splits || [];
-  const recent = data.people.slice(1).filter(p => p.recent);
-  const stat = parent => {
+  const cur = (data.me && data.me.cur) || "USD";
+  const stat = (parent, size) => {
     const s = parent.addStack(); s.layoutVertically();
-    const v = s.addText(String(data.month || 0)); v.font = Font.boldRoundedSystemFont(30); v.textColor = new Color("#1cc29f");
-    const l = s.addText((data.month === 1 ? "split" : "splits") + " this month"); l.font = Font.mediumSystemFont(11); l.textColor = MUTED;
+    const v = s.addText(money(data.spent || 0, cur)); v.font = Font.boldRoundedSystemFont(size || 26); v.textColor = new Color("#1cc29f"); v.minimumScaleFactor = 0.6; v.lineLimit = 1;
+    const l = s.addText("your share · " + (data.month || 0) + (data.month === 1 ? " split" : " splits") + " this month"); l.font = Font.mediumSystemFont(10); l.textColor = MUTED; l.lineLimit = 2;
   };
 
   if (fam === "small") {
+    // a small widget has a single tap target
+    w.url = smallScan ? SCAN_URL : OPEN_URL;
+    w.addSpacer(8);
+    stat(w, 22);
     w.addSpacer();
-    if (splits[0]) {
-      const l = w.addText("LAST SPLIT"); l.font = Font.semiboldSystemFont(9); l.textColor = MUTED;
-      w.addSpacer(2); splitRow(w, splits[0]);
-    } else stat(w);
-    w.addSpacer();
-    const b = w.addStack(); b.addSpacer(); button(b, "Open", "plus.circle.fill", OPEN_URL, true); b.addSpacer();
+    const b = w.addStack(); b.centerAlignContent(); b.setPadding(8, 10, 8, 10); b.cornerRadius = 12;
+    b.backgroundColor = new Color("#1cc29f");
+    const i = b.addImage(SFSymbol.named(smallScan ? "camera.fill" : "plus.circle.fill").image); i.imageSize = new Size(14, 14); i.tintColor = Color.white();
+    b.addSpacer(6);
+    const tx = b.addText(smallScan ? "Scan receipt" : "Open"); tx.font = Font.semiboldSystemFont(13); tx.textColor = Color.white(); tx.lineLimit = 1;
+    b.addSpacer();
     return w;
   }
   w.addSpacer(10);
@@ -426,12 +424,6 @@ async function buildWidget() {
   const big = fam === "large" || fam === "extraLarge";
   if (!splits.length) { const e = right.addText("Nothing yet — scan your first receipt"); e.font = Font.systemFont(12); e.textColor = MUTED; }
   splits.slice(0, big ? 6 : 3).forEach(s => { splitRow(right, s); right.addSpacer(big ? 9 : 5); });
-  if (big && recent.length && showNames) {
-    w.addSpacer(12);
-    const ft = w.addText("SPLIT WITH"); ft.font = Font.semiboldSystemFont(10); ft.textColor = MUTED;
-    w.addSpacer(6);
-    avatars(w, recent.slice(0, 6));
-  }
   return w;
 }
 
@@ -442,12 +434,12 @@ if (config.runsInWidget) {
 }
 
 // ─────────────────────────── APP ───────────────────────────
-const settings = Object.assign({ clip: true, attach: true, widgetNames: true }, readJSON(SETTINGS) || {});
+const settings = Object.assign({ attach: true, smallTap: "scan", pasteGuided: false }, readJSON(SETTINGS) || {});
 const MARK = "---SPLITRECEIPT-IMAGE---";
 const sleep = ms => new Promise(r => Timer.schedule(ms, false, r));
 
 // A scan arrives as "<ocr text>\n---SPLITRECEIPT-IMAGE---\n<base64 jpeg>", either as the
-// Run Script parameter (no clipboard involved) or, for the classic shortcut, via the clipboard.
+// Run Script parameter. Nothing goes through the clipboard.
 function splitScan(raw) {
   if (Array.isArray(raw)) raw = raw.length === 1 ? raw[0] : raw.join("\n");   // Shortcuts may wrap the value in a list
   if (raw && typeof raw === "object") return { text: String(raw.text || ""), b64: String(raw.image || "").replace(/\s/g, "") };
@@ -474,17 +466,8 @@ let incoming = null;
 if (args.shortcutParameter) {
   // the scan came straight from the shortcut's Run Script action: nothing touched the clipboard
   incoming = splitScan(args.shortcutParameter);
-  if (settings.clip) { settings.clip = false; writeJSON(SETTINGS, settings); }   // the new shortcut is in use
 }
-else if (q.source === "clip") {
-  if (settings.clip) {
-    // only accept what the shortcut put there: never parse an unrelated clipboard (it could be a password)
-    const raw = Pasteboard.paste() || "";
-    if (raw.indexOf(MARK) >= 0) { incoming = splitScan(raw); Pasteboard.copy(""); }   // wipe the scan off the clipboard at once
-    else notice = "The scan didn't come through. Try scanning again.";
-  }
-  else notice = "Reading scans from the clipboard is off (Settings).";
-}
+else if (q.source === "clip") notice = "This shortcut is out of date. Update it in Settings → Install / update.";
 if (incoming) {
   ocrText = incoming.text;
   if (incoming.b64.length > 100) { photo = incoming.b64; fm.writeString(PHOTO, photo); }
@@ -615,6 +598,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .sw{margin-left:auto;width:50px;height:30px;border-radius:15px;background:var(--line);position:relative;flex:none;transition:.2s}
 .sw:after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .sw.on{background:var(--acc)} .sw.on:after{left:23px}
+.seg{margin-left:auto;display:flex;background:var(--line);border-radius:10px;padding:2px;flex:none}.seg button{border:0;background:none;white-space:nowrap;padding:6px 10px;border-radius:8px;font-size:13px;font-weight:600;color:var(--mute)}.seg button.on{background:var(--card,#fff);color:inherit;box-shadow:0 1px 3px rgba(0,0,0,.15)}.set .go{margin-left:auto;color:var(--mute)}
 .sec{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--mute);margin:18px 2px 2px}
 .acct{display:flex;align-items:center;gap:12px;padding:6px 0 4px}
 .acct .av{width:46px;height:46px;margin:0;outline:0}
@@ -636,6 +620,9 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .chip .av{width:28px;height:28px;margin:0;font-size:10px;outline:0}
 .addp{border:1.5px dashed var(--line);background:none;color:var(--acc2);border-radius:20px;padding:8px 14px;font-weight:600;font-size:14px;min-height:38px}
 #pick .people{flex-wrap:wrap;overflow:visible;max-height:52vh;overflow-y:auto;gap:4px 2px}
+#pasteStep.done{opacity:.55}#pasteStep.done .pill{display:none}#pasteStep:not(.done) i{background:var(--line);color:var(--mute)}
+.newbtn.armed{background:#e5484d}
+.undobar{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 90px);transform:translate(-50%,20px);opacity:0;pointer-events:none;background:#101a16;color:#fff;padding:8px 8px 8px 16px;border-radius:14px;font-size:14px;font-weight:600;transition:.3s;z-index:41;display:flex;gap:12px;align-items:center}.undobar.show{transform:translate(-50%,0);opacity:1;pointer-events:auto}.undobar button{border:0;background:#1cc29f;color:#fff;border-radius:10px;padding:7px 14px;font-weight:700}
 .newbtn{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:14px;padding:6px 12px;font-size:13px;font-weight:600;margin-top:12px}
 #viewer .txt{flex:1;overflow:auto;margin-top:calc(env(safe-area-inset-top) + 58px);padding:16px;color:#e8eee9;font:14px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;-webkit-user-select:text;user-select:text}
 #viewer .vbar{display:flex;gap:10px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:#000}
@@ -659,6 +646,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
  <div class="logo">🧾</div>
  <h1>Welcome to Split Receipt</h1>
  <p class="lead">Scan a receipt, choose who had what, and it lands in Splitwise. First, connect your Splitwise account. It takes about a minute.</p>
+ <div class="step" id="pasteStep"><i>✓</i><div><b>Allow pasting</b>, so iOS doesn't ask every time you paste.<div class="mini" style="margin:4px 0 8px">In iOS Settings tap <b>Paste from Other Apps → Allow</b>, then come back.</div><button class="pill go" onclick="guidePaste(true)">Open iOS Settings ↗</button> <button class="pill" onclick="guidePaste(false)">Skip</button></div></div>
  <div class="step"><i>1</i><div>Open <b>Splitwise Apps</b> and sign in.</div></div>
  <div class="step"><i>2</i><div>Register an app with any name (e.g. "Split Receipt"). For the website you can use <span class="sel">https://example.com</span>.</div></div>
  <div class="step"><i>3</i><div>Copy the <b>API key</b> it shows, come back and paste it below.</div></div>
@@ -681,9 +669,10 @@ input:focus,textarea:focus{border-color:var(--acc)}
   <button class="big main" onclick="scan()"><span class="ic">📷</span><span>Scan receipt<br><small>Camera or Photos</small></span></button>
   <button class="big" onclick="manual()"><span class="ic">✍️</span><span>Add manually<br><small>Type items or a total</small></span></button>
  </div>
- <button class="newbtn hide" id="newBtn" onclick="newSplit()">＋ New split (clear this one)</button>
+ <button class="newbtn hide" id="newBtn" onclick="startOver(this)">🗑 Start over</button>
 </div>
 
+<div class="resume hide" id="pasteCard"><div><b>Allow pasting?</b><span>iOS Settings → Paste from Other Apps → Allow. Then pasting a key or receipt text won't ask each time.</span></div><button class="pill" onclick="guidePaste(false)">Not now</button><button class="pill go" onclick="guidePaste(true)">Open ↗</button></div>
 <div class="resume hide" id="resume"><div><b>Pick up where you left off?</b><span id="resumeTxt"></span></div><button class="pill" onclick="discardDraft()">Discard</button><button class="pill go" onclick="resumeDraft()">Resume</button></div>
 
 <div class="card hide" id="photoCard">
@@ -750,18 +739,21 @@ input:focus,textarea:focus{border-color:var(--acc)}
 <div class="sheet" id="settings"><div class="grab"></div>
  <h2>Settings</h2>
  <div class="acct"><div class="av" id="acAv"></div><div><b id="acName"></b><div class="mini" id="acMail" style="margin:2px 0 0"></div></div></div>
- <div class="sec">Scanning</div>
- <button class="set" onclick="act('install')"><span class="ic">⤓</span><span>Install / update the Scan Receipt shortcut<small>Adds Camera, Photos and Enter manually. If nothing opens, tap Scan Receipt.shortcut in Files → Downloads.</small></span></button>
- <button class="set" onclick="toggleClip()"><span class="ic">📋</span><span>Accept scans from the old clipboard shortcut<small>The current shortcut hands scans over directly. Turns off by itself once it's used.</small></span><span class="sw" id="clipSw"></span></button>
- <button class="set" onclick="act('iosSettings')"><span class="ic">🔒</span><span>Paste permission in iOS Settings<small>Scriptable → Paste from Other Apps: Ask, Deny or Allow</small></span></button>
- <button class="set" onclick="act('paste')"><span class="ic">📄</span><span>Paste receipt text…<small>Use text you copied from anywhere</small></span></button>
- <button class="set" onclick="toggleSet('attach')"><span class="ic">📎</span><span>Attach receipt photo to Splitwise<small>Uploads the photo with the expense</small></span><span class="sw" id="sw_attach"></span></button>
- <div class="sec">Privacy</div>
- <button class="set" onclick="toggleSet('widgetNames')"><span class="ic">👤</span><span>Show names on the widget<small>Off: the widget shows only what and when</small></span><span class="sw" id="sw_widgetNames"></span></button>
- <div class="sec">Account & data</div>
  <button class="set" onclick="act('refresh')"><span class="ic">↻</span><span>Refresh friends & groups</span></button>
+ <div class="sec">Scanning</div>
+ <button class="set" onclick="act('install')"><span class="ic">⤓</span><span>Install / update the shortcut<small>If nothing opens, find it in Files → Downloads</small></span></button>
+ <button class="set" onclick="act('paste')"><span class="ic">📄</span><span>Paste receipt text…<small>Text you copied from anywhere</small></span></button>
+ <button class="set" onclick="toggleSet('attach')"><span class="ic">📎</span><span>Attach photo to Splitwise<small>Uploaded with the expense</small></span><span class="sw" id="sw_attach"></span></button>
+ <div class="sec">Widget</div>
+ <div class="set"><span class="ic">▦</span><span>Small widget tap<small>Medium and large have both buttons</small></span><span class="seg"><button id="tap_scan" onclick="setTap('scan')">Scan</button><button id="tap_open" onclick="setTap('open')">App</button></span></div>
+ <div class="sec">Permissions</div>
+ <button class="set" onclick="act('iosSettings')"><span class="ic">📋</span><span>Paste permission<small>iOS Settings → Paste from Other Apps → Allow</small></span><span class="go">↗</span></button>
+ <div class="sec">Danger zone</div>
  <button class="set danger" id="rsData" onclick="confirmReset('data',this)"><span class="ic">🧹</span><span class="tx">Clear saved app data<small>Drafts, photo and cached friends. Your key stays.</small></span></button>
  <button class="set danger" id="rsKey" onclick="confirmReset('key',this)"><span class="ic">🔑</span><span class="tx">Disconnect Splitwise<small>Removes the API key from this phone</small></span></button>
+ <div class="sec">About</div>
+ <button class="set" onclick="act('github')"><span class="ic">🧾</span><span>SplitReceipt on GitHub<small>Made by hsjeevan</small></span><span class="go">↗</span></button>
+ <p class="mini" style="text-align:center;margin-top:12px">© 2026 hsjeevan. All rights reserved.<br>Released under the MIT License.</p>
  <button class="pill" style="width:100%;margin-top:14px" onclick="closeSheets()">Close</button>
 </div>
 
@@ -777,6 +769,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
  <button class="pill" id="undoBtn" onclick="this.disabled=true;this.textContent='Undoing…';act('undo')">↩︎ Undo</button>
  <button class="pill" onclick="newSplit()">Start another split</button></div>
 <div class="toast" id="toast"></div>
+<div class="undobar" id="undoBar">Split cleared<button onclick="undoClear()">Undo</button></div>
 
 <script>
 var D=__DATA__;
@@ -801,14 +794,15 @@ function toast(t,ms){var e=$("toast");e.textContent=t;e.classList.add("show");cl
 function meFirst(){sel=[ME].concat(sel.filter(function(id){return id!==ME}))}
 
 /* ───────── connect ───────── */
-function showConnect(msg){show("main",false);$("connect").style.display="block";closeSheets();$("done").style.display="none";$("kerr").textContent=msg||"";$("kgo").disabled=false;$("kgo").textContent="Connect"}
+function showConnect(msg){if(settings.pasteGuided)$("pasteStep").classList.add("done");show("main",false);$("connect").style.display="block";closeSheets();$("done").style.display="none";$("kerr").textContent=msg||"";$("kgo").disabled=false;$("kgo").textContent="Connect"}
 function connect(){var k=$("key").value.trim();if(k.length<20){$("kerr").textContent="That doesn't look like a Splitwise API key.";return}$("kerr").textContent="";$("kgo").disabled=true;$("kgo").textContent="Checking…";act("connect",{key:k})}
 window.keyPasted=function(k){$("key").value=k||"";if(!k)toast("Clipboard is empty")};
 window.connectFailed=function(m){$("kgo").disabled=false;$("kgo").textContent="Connect";$("kerr").textContent=m};
 
 /* ───────── boot / reset ───────── */
 var sending=false;
-window.start=function(data,opts){
+function guidePaste(open){if(open)act("iosSettings");settings.pasteGuided=true;act("setting",{pasteGuided:true});show("pasteCard",false);var st=$("pasteStep");if(st)st.classList.add("done")}
+window.start=function(data,opts){show("pasteCard",!settings.pasteGuided);
  opts=opts||{};
  P=data.people;G=data.groups;ME=data.me.id;
  $("connect").style.display="none";show("main",true);
@@ -828,6 +822,11 @@ window.start=function(data,opts){
 };
 function today(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
 function resetForm(cur){$("date").value=today();ocrText="";sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);show("resume",false);setMode("items");renderPeople();renderItems()}
+var cleared=null;
+function startOver(b){if(!b.classList.contains("armed")){b.classList.add("armed");b.textContent="Tap again to clear";clearTimeout(b._t);b._t=setTimeout(function(){b.classList.remove("armed");b.textContent="🗑 Start over"},3000);return}
+ clearTimeout(b._t);b.classList.remove("armed");b.textContent="🗑 Start over";cleared=state();resetForm($("cur").value);show("newBtn",false);act("clearDraft",{keep:true});window.scrollTo(0,0);
+ var u=$("undoBar");u.classList.add("show");clearTimeout(u._t);u._t=setTimeout(function(){u.classList.remove("show");cleared=null},6000)}
+function undoClear(){var u=$("undoBar");u.classList.remove("show");if(!cleared)return;var d=cleared;cleared=null;applyDraft(d,false);if(d.hasPhoto)act("restorePhoto");toast("Restored")}
 function newSplit(){$("done").style.display="none";resetForm($("cur").value);show("newBtn",false);act("clearDraft");window.scrollTo(0,0)}
 
 /* ───────── drafts (autosaved, so an accidental close loses nothing) ───────── */
@@ -975,10 +974,10 @@ window.undone=function(ok,msg){var b=$("undoBtn");b.textContent=msg;if(ok){docum
 function openSW(){act("open");show("webBtn",true)}
 
 /* ───────── settings ───────── */
-function syncSw(){$("clipSw").className="sw"+(settings.clip?" on":"");["attach","widgetNames"].forEach(function(k){$("sw_"+k).className="sw"+(settings[k]!==false?" on":"")})}
+function syncSw(){$("sw_attach").className="sw"+(settings.attach!==false?" on":"");var t=settings.smallTap==="open"?"open":"scan";$("tap_scan").className=t==="scan"?"on":"";$("tap_open").className=t==="open"?"on":""}
+function setTap(v){settings.smallTap=v;syncSw();act("setting",{smallTap:v});toast(v==="scan"?"Small widget: tap to scan":"Small widget: tap to open the app")}
 function toggleSet(k){settings[k]=settings[k]===false;syncSw();var o={};o[k]=settings[k];act("setting",o)}
 function openSettings(){syncSw();$("settings").classList.add("show");$("revBg").classList.add("show")}
-function toggleClip(){settings.clip=!settings.clip;$("clipSw").className="sw"+(settings.clip?" on":"");act("setting",{clip:settings.clip});toast(settings.clip?"Scans can use the clipboard":"Clipboard won't be read")}
 function disarm(){[["rsData","Clear saved app data"],["rsKey","Disconnect Splitwise"]].forEach(function(a){var b=$(a[0]);if(b.dataset.armed){b.dataset.armed="";b.querySelector(".tx").firstChild.textContent=a[1]}})}
 function confirmReset(what,b){if(!b.dataset.armed){disarm();b.dataset.armed="1";b.querySelector(".tx").firstChild.textContent="Tap again to confirm";return}act("reset",{what:what})}
 
@@ -1027,7 +1026,18 @@ while (open) {
       break;
     }
     case "draft": writeJSON(STATE, { ...d, at: Date.now() }); break;
-    case "clearDraft": dropFiles(STATE, PHOTO); photo = ""; break;
+    case "clearDraft": {
+      // "Start over" keeps the photo aside for a few seconds so Undo can bring it back
+      const bak = PHOTO + ".bak";
+      if (d.keep && fm.fileExists(PHOTO)) { dropFiles(bak); fm.move(PHOTO, bak); }
+      dropFiles(STATE, PHOTO); photo = ""; break;
+    }
+    case "restorePhoto": {
+      const bak = PHOTO + ".bak";
+      if (fm.fileExists(bak)) { dropFiles(PHOTO); fm.move(bak, PHOTO); photo = fm.readString(PHOTO); await js("setPhoto(" + J(photo) + ")"); }
+      break;
+    }
+    case "github": Safari.open("https://github.com/hsjeevan/SplitReceipt"); break;
     case "loadPhoto": if (fm.fileExists(PHOTO)) await js("setPhoto(" + J(fm.readString(PHOTO)) + ")"); break;
     case "view": {
       // Native Quick Look: pinch-zoom, Live Text selection and its own Done button.
@@ -1063,7 +1073,7 @@ while (open) {
       catch (e) { await js("toast(" + J("Couldn't refresh: " + (e.message || e)) + ")"); }
       break;
     case "reset":
-      dropFiles(CACHE, STATE, PHOTO, SETTINGS); photo = ""; Object.assign(settings, { clip: true, attach: true, widgetNames: true });
+      dropFiles(CACHE, STATE, PHOTO, SETTINGS); photo = ""; Object.assign(settings, { attach: true, smallTap: "scan", pasteGuided: true });
       if (d.what === "key") { Keychain.remove(KC_SW); data = null; await js("showConnect();toast('Disconnected from Splitwise')"); }
       else {
         try { data = await loadData(); } catch (e) {}

@@ -23,10 +23,11 @@ You need an iPhone, the free [Scriptable](https://apps.apple.com/app/scriptable/
    - Open **Splitwise Apps** and register an app with any name. The website field can be `https://example.com`.
    - Copy the **API key** and paste it in.
    - Tap **Connect**. The key is checked and stored in the iOS Keychain.
-3. **Install the shortcut.** In the app tap **⚙︎ → Install / update the Scan Receipt shortcut**.
+3. **Allow pasting (optional).** The first screen offers to open iOS Settings: tap *Paste from Other Apps → Allow*, so pasting the key doesn't ask every time.
+4. **Install the shortcut.** In the app tap **⚙︎ → Install / update the Scan Receipt shortcut**.
    - If Add Shortcut doesn't open, go to **Files → Downloads** and tap `Scan Receipt.shortcut`.
    - The shortcut must be named **Scan Receipt**.
-4. **Optional widget.** Add a Scriptable widget to the Home Screen and set its script to **SplitReceipt**.
+5. **Optional widget.** Add a Scriptable widget to the Home Screen and set its script to **SplitReceipt**.
 
 Then tap **Scan receipt**, pick people, check the items and tap **Review → Add to Splitwise**.
 
@@ -44,8 +45,10 @@ Then tap **Scan receipt**, pick people, check the items and tap **Review → Add
 | **Split** | By item or evenly, with tax and tip shared in proportion. You choose a group, who paid, or several payers. |
 | **Post** | The receipt photo is attached to the expense and the result is checked against Splitwise. **Undo** is one tap. |
 | **Drafts** | Saved as you go (photo included) and restored automatically for 12 hours. |
-| **Privacy** | Scans go straight from the shortcut to the script, never through the clipboard. *Split with* shows only the people you picked. The widget never shows money and can hide names. |
-| **Settings ⚙︎** | Shortcut install, old clipboard hand-off on/off, photo upload on/off, widget names, paste receipt text, refresh, clear data, disconnect. |
+| **Privacy** | Scans go straight from the shortcut to the script, never through the clipboard. *Split with* shows only the people you picked. The widget never shows names. |
+| **Widget** | Your share this month, recent splits with amounts (no names). The small widget taps straight into a scan, or opens the app (Settings). |
+| **Start over** | Tap twice to clear the current split, with a few seconds to Undo. |
+| **Settings ⚙︎** | Refresh, shortcut install, paste receipt text, photo upload, small widget tap, paste permission, clear data, disconnect, About. |
 
 ---
 
@@ -107,7 +110,7 @@ Everything needed to install, change or verify the project without guessing.
 |---|---|
 | `scriptable:///run/SplitReceipt` | Open the app. The draft is restored. |
 | `scriptable:///run/SplitReceipt?mode=manual` | Open with focus on adding items. |
-| `scriptable:///run/SplitReceipt?source=clip` | Read a scan from the clipboard (old shortcut only; the clipboard is wiped after reading). |
+| `scriptable:///run/SplitReceipt?source=clip` | Sent by the old clipboard shortcut. The app no longer reads the clipboard and asks you to update the shortcut. |
 | `shortcuts://run-shortcut?name=Scan%20Receipt` | Start a scan. |
 
 ### Scan hand-off format
@@ -121,7 +124,7 @@ The shortcut passes one text value to Scriptable's **Run Script** action (script
 ```
 
 - **Parameter shapes.** The string, a one-item array of it, or `{text, image}` are all accepted.
-- **Old clipboard shortcut.** Still accepted while the setting is on: the app reads the clipboard only when the marker line is present, then wipes it. The first scan that arrives as a parameter turns the setting off.
+- **No clipboard.** The app never reads the clipboard for scans. Only the API key field and *Paste receipt text* use paste.
 
 ### Shortcut, if you build it by hand
 
@@ -176,8 +179,10 @@ On a phone:
 
 - **No real data in the repo:** no real receipts, OCR dumps, photos, names or API keys. Test cases are made-up receipts shaped like real OCR output.
 - **Everything stays in one file,** `SplitReceipt.js`, so users can paste a single script.
-- **The widget never shows amounts.**
+- **The widget never shows names.**
 
-## License
+## License and credits
 
-MIT. See [LICENSE](LICENSE).
+Made by [hsjeevan](https://github.com/hsjeevan). © 2026 hsjeevan. All rights reserved.
+
+Released under the MIT License. See [LICENSE](LICENSE).
