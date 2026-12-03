@@ -1186,23 +1186,46 @@ while (open) {
         // attach the receipt photo (skipped when off in Settings, missing, or over ~5 MB)
         let file = null, attach = "";
         if (settings.attach && d.hasPhoto && photo && photo.length < 6.8e6) file = Data.fromBase64String(photo);
+        // Our own time limits: after a share-sheet scan a Request can hang with no reply and
+        // timeoutInterval never fires. A timed-out post may still have landed, so look for it before posting again.
+        const within = (p, s) => Promise.race([p, sleep(s * 1000).then(() => { throw new Error("timeout"); })]);
+        const findPosted = async () => {
+          try {
+            const j = await within(sw("get_expenses?limit=10"), 15);
+            return (j.expenses || []).find(e => !e.deleted_at && e.description === body.description &&
+              Math.abs(parseFloat(e.cost) - d.total) < 0.005 && Date.now() - Date.parse(e.created_at) < 600000) || null;
+          } catch (e) { return null; }
+        };
         let res;
         if (file) {
-          try { res = await swMultipart("create_expense", body, file); attach = "ok"; }
-          catch (e) { if (/Splitwise 40[13]/.test(String(e.message))) throw e; res = null; }   // retry without the photo
+          try { res = await within(swMultipart("create_expense", body, file), 30); attach = "ok"; }
+          catch (e) {
+            if (/Splitwise 40[13]/.test(String(e.message))) throw e;
+            const got = await findPosted();   // already posted? then don't post twice
+            res = got ? { expenses: [got] } : null; if (got) attach = "ok";
+          }
         }
-        if (!res) { res = await sw("create_expense", body); if (file) attach = "retry"; }
+        if (!res) {
+          try { res = await within(sw("create_expense", body), 25); }
+          catch (e) {
+            if (e.message !== "timeout") throw e;
+            const got = await findPosted();
+            if (!got) throw new Error("Splitwise didn't answer, and nothing was posted. Tap Add to Splitwise again.");
+            res = { expenses: [got] };
+          }
+          if (file) attach = "retry";
+        }
         if (res.errors && Object.keys(res.errors).length) throw new Error(J(res.errors));
         const newId = res.expenses && res.expenses[0] && res.expenses[0].id;
-        if (attach === "retry" && newId) { try { await swMultipart("update_expense/" + newId, {}, file); attach = "ok"; } catch (e) { attach = "failed"; } }
+        if (attach === "retry" && newId) { try { await within(swMultipart("update_expense/" + newId, {}, file), 30); attach = "ok"; } catch (e) { attach = "failed"; } }
         dropFiles(STATE, PHOTO); photo = "";
         lastId = res.expenses && res.expenses[0] && res.expenses[0].id;
         let noteMsg = "";
-        if (d.note && lastId) { try { await sw("create_comment", { expense_id: lastId, content: d.note }); } catch (e) { noteMsg = " · note not added"; } }
+        if (d.note && lastId) { try { await within(sw("create_comment", { expense_id: lastId, content: d.note }), 15); } catch (e) { noteMsg = " · note not added"; } }
         const others = ids.filter(id => id !== data.me.id).length;
         await js(`sent(true, ${J(fmt(d.total, d.cur) + " split with " + others + " " + (others === 1 ? "person" : "people"))})`);
         try {
-          const e = (await sw("get_expense/" + lastId)).expense;
+          const e = (await within(sw("get_expense/" + lastId), 15)).expense;
           const ok = e && !e.deleted_at && Math.abs(parseFloat(e.cost) - d.total) < 0.005 && e.users.length === ids.length;
           const hasReceipt = !!(e && e.receipt && e.receipt.original);
           const note = !file ? "" : hasReceipt ? " · 📎 receipt attached" : " · posted without the photo";
