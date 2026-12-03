@@ -84,7 +84,7 @@ No receipt? Tap **Add manually** and type the items or a total.
 |---|---|
 | `SplitReceipt.js` | The whole app, in one Scriptable script. |
 | `shortcut/Scan Receipt.shortcut` | The signed Shortcut, importable by anyone. |
-| `tests/*.test.js` | Node tests: receipt parser, split maths, Apple Intelligence replies. |
+| `tests/*.test.js` | Node tests: receipt parser, split maths, Apple Intelligence replies, page script syntax. |
 
 ### Tests
 
