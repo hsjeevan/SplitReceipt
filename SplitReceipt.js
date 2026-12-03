@@ -354,9 +354,9 @@ function parseAI(raw) {
     price: +num(i && i.price).toFixed(2),
   })).filter(i => i.price > 0).slice(0, 60);
   if (!items.length) return null;
-  const out = { items, tax: Math.max(0, +num(j.tax).toFixed(2)), tip: Math.max(0, +num(j.tip).toFixed(2)), total: Math.max(0, +num(j.total).toFixed(2)), store: String(j.store || "").trim().slice(0, 60), category: String(j.category || "").trim().slice(0, 40), checked: false };
+  const out = { items, tax: Math.max(0, +num(j.tax).toFixed(2)), tip: Math.max(0, +num(j.tip).toFixed(2)), discount: Math.max(0, +num(j.discount).toFixed(2)), total: Math.max(0, +num(j.total).toFixed(2)), store: String(j.store || "").trim().slice(0, 60), category: String(j.category || "").trim().slice(0, 40), checked: false };
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(j.date || ""))) out.date = j.date;
-  const s = items.reduce((x, i) => x + i.price, 0) + out.tax + out.tip;
+  const s = items.reduce((x, i) => x + i.price, 0) + out.tax + out.tip - out.discount;
   out.checked = out.total > 0 && Math.abs(s - out.total) < 0.015;
   return out;
 }
@@ -519,6 +519,7 @@ if (typeof rawParam === "string" && rawParam.trimStart().startsWith(AI_MARK)) {
   if (back.b64.length > 100) { photo = back.b64; fm.writeString(PHOTO, photo); }
   notice = !ai ? "Apple Intelligence couldn't read this receipt"
     : "✨ Apple Intelligence found " + ai.items.length + " item" + (ai.items.length > 1 ? "s" : "") + (ai.checked ? " · ✓ they add up" : " · check them against the photo");
+  if (ai) notice += back.b64.length > 100 ? " · photo ✓" : " · no photo received";
   if (ai) { ai.keep = true; receipt = ai; }
 }
 else if (args.shortcutParameter) {
@@ -628,6 +629,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .tips button{flex:1;border:0;border-radius:10px;padding:10px 0;background:var(--chip);font-weight:600;font-size:13px;min-height:40px}
 .tips button.on{background:var(--acc);color:#fff}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#extras .two{grid-template-columns:1fr 1fr 1fr}
 .mini{font-size:12px;color:var(--mute);margin:0 0 6px}
 .bd{display:flex;align-items:center;gap:10px;padding:8px 0}
 .bd .av{width:34px;height:34px;font-size:11px;margin:0;outline:0}
@@ -763,8 +765,8 @@ input:focus,textarea:focus{border-color:var(--acc)}
 </div>
 
 <div class="card" id="extras">
- <div class="lbl">Tax & tip <span style="text-transform:none;letter-spacing:0;font-weight:500">shared by what each person had</span></div>
- <div class="two"><div><p class="mini">Tax</p><input id="tax" type="number" inputmode="decimal" placeholder="0.00" oninput="calc()"></div><div><p class="mini">Tip</p><input id="tip" type="number" inputmode="decimal" placeholder="0.00" oninput="tipPct=null;calc()"></div></div>
+ <div class="lbl">Tax, tip & discount <span style="text-transform:none;letter-spacing:0;font-weight:500">shared by what each person had</span></div>
+ <div class="two"><div><p class="mini">Tax</p><input id="tax" type="number" inputmode="decimal" placeholder="0.00" oninput="calc()"></div><div><p class="mini">Tip</p><input id="tip" type="number" inputmode="decimal" placeholder="0.00" oninput="tipPct=null;calc()"></div><div><p class="mini">Discount</p><input id="disc" type="number" inputmode="decimal" placeholder="0.00" oninput="calc()"></div></div>
  <div class="tips" id="tips"></div>
 </div>
 
@@ -898,7 +900,7 @@ window.start=function(data,opts){
  if(data.offline)setTimeout(function(){toast("Offline — using saved friends",3000)},600);
 };
 function today(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
-function resetForm(cur){$("date").value=today();ocrText="";sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("note").value="";$("cat").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);aiShow(false);setMode("items");renderPeople();renderItems()}
+function resetForm(cur){$("date").value=today();ocrText="";sel=[ME];items=[];paidAmt={};tipPct=null;ocrTotal=0;ocrTip=0;mode="items";$("desc").value="";$("note").value="";$("cat").value="";$("group").value="0";$("cur").value=cur||"USD";$("tax").value="";$("tip").value="";$("disc").value="";$("evenAmt").value="";hasPhoto=false;$("thumb").removeAttribute("src");$("big").removeAttribute("src");show("photoCard",false);aiShow(false);setMode("items");renderPeople();renderItems()}
 var cleared=null;
 function startOver(b){if(!b.classList.contains("armed")){b.classList.add("armed");b.textContent="Tap again to clear";clearTimeout(b._t);b._t=setTimeout(function(){b.classList.remove("armed");b.textContent="🗑 Start over"},3000);return}
  clearTimeout(b._t);b.classList.remove("armed");b.textContent="🗑 Start over";cleared=state();resetForm($("cur").value);show("newBtn",false);act("clearDraft",{keep:true});window.scrollTo(0,0);
@@ -907,18 +909,18 @@ function undoClear(){var u=$("undoBar");u.classList.remove("show");if(!cleared)r
 function newSplit(){$("done").style.display="none";resetForm($("cur").value);show("newBtn",false);act("clearDraft");window.scrollTo(0,0)}
 
 /* ───────── drafts (autosaved, so an accidental close loses nothing) ───────── */
-function state(){return{ocr:ocrText,date:$("date").value,sel:sel,items:items,desc:$("desc").value,note:$("note").value,cat:$("cat").value,group:$("group").value,payer:$("payer").value,cur:$("cur").value,mode:mode,tax:$("tax").value,tip:$("tip").value,even:$("evenAmt").value,paid:paidAmt,ocrTotal:ocrTotal,ocrTip:ocrTip,hasPhoto:hasPhoto}}
+function state(){return{ocr:ocrText,date:$("date").value,sel:sel,items:items,desc:$("desc").value,note:$("note").value,cat:$("cat").value,group:$("group").value,payer:$("payer").value,cur:$("cur").value,mode:mode,tax:$("tax").value,tip:$("tip").value,disc:$("disc").value,even:$("evenAmt").value,paid:paidAmt,ocrTotal:ocrTotal,ocrTip:ocrTip,hasPhoto:hasPhoto}}
 var saveT=null;function changed(){var has=items.length||sel.length>1||$("desc").value||$("evenAmt").value||hasPhoto;show("newBtn",!!has);clearTimeout(saveT);saveT=setTimeout(function(){if(has)act("draft",state())},500)}
 function applyDraft(d,peopleOnly){
  sel=(d.sel||[ME]).filter(function(id){return id===ME||P.some(function(p){return p.id===id})});meFirst();
  $("desc").value=d.desc||"";$("note").value=d.note||"";$("cat").value=d.cat||"";$("group").value=d.group||"0";$("cur").value=d.cur||$("cur").value;if(d.date)$("date").value=d.date;
- if(!peopleOnly){items=(d.items||[]).map(normItem);$("tax").value=d.tax||"";$("tip").value=d.tip||"";$("evenAmt").value=d.even||"";paidAmt=d.paid||{};ocrTotal=d.ocrTotal||0;ocrTip=d.ocrTip||0;setMode(d.mode||"items")}
+ if(!peopleOnly){items=(d.items||[]).map(normItem);$("tax").value=d.tax||"";$("tip").value=d.tip||"";$("disc").value=d.disc||"";$("evenAmt").value=d.even||"";paidAmt=d.paid||{};ocrTotal=d.ocrTotal||0;ocrTip=d.ocrTip||0;setMode(d.mode||"items")}
  renderPeople();if(d.payer)$("payer").value=d.payer;payerChanged();renderItems();
 }
 
 /* ───────── receipt / photo ───────── */
 function normItem(i){var q=Math.max(1,i.qty|0);var it={name:i.name||"",price:+i.price||0,qty:q,who:(i.who||sel).slice(),byUnit:!!i.byUnit,units:i.units||null};if(it.byUnit&&(!it.units||Array.isArray(it.units)))it.units=mkUnits(it);return it}
-window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;var k=r.keep;if(!k||r.date||!$("date").value)$("date").value=r.date||today();if(!k||r.store||!$("desc").value.trim()){$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("")}var ac=aiCat(r.category);if(ac)$("cat").value=ac;else if(!k||!$("cat").value)$("cat").value=guessCat((r.store||"")+"\n"+(ocrText||""));$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";aiShow(hasPhoto);setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
+window.loadReceipt=function(r){items=r.items.map(function(i){return normItem({name:i.name,price:i.price,qty:i.qty,who:sel.slice()})});$("tax").value=r.tax||"";$("tip").value=r.tip||"";$("disc").value=r.discount||"";tipPct=null;ocrTotal=r.total||0;ocrTip=r.tip||0;var k=r.keep;if(!k||r.date||!$("date").value)$("date").value=r.date||today();if(!k||r.store||!$("desc").value.trim()){$("desc").value="";if(r.store)$("desc").value=r.store.split(/(\s+)/).map(function(w){return(/^[A-Z&'-]{1,3}$/.test(w)||/\d/.test(w))?w:w.charAt(0).toUpperCase()+w.slice(1).toLowerCase()}).join("")}var ac=aiCat(r.category);if(ac)$("cat").value=ac;else if(!k||!$("cat").value)$("cat").value=guessCat((r.store||"")+"\n"+(ocrText||""));$("photoMsg").textContent=r.checked?"✓ Items add up to the receipt":"Check the items against the photo";aiShow(hasPhoto);setMode("items");renderItems();show("photoCard",true);$("thumb").style.display=hasPhoto?"":"none";show("viewBtn",hasPhoto);changed()};
 window.clearPhoto=function(){hasPhoto=false;aiShow(false);$("thumb").removeAttribute("src");$("big").removeAttribute("src")};
 window.setPhoto=function(b64){aiShow(true);var src="data:image/jpeg;base64,"+b64;$("thumb").src=src;$("big").src=src;hasPhoto=true;show("photoCard",true);show("viewBtn",true);$("thumb").style.display=""};
 window.setOcr=function(t){ocrText=t||""};
@@ -1002,7 +1004,7 @@ function compute(){
   items.forEach(function(it){if(!it.price)return;
    if(it.byUnit)sel.forEach(function(id){base[id]+=it.price/it.qty*(it.units[id]||0)});
    else if(it.who.length)it.who.forEach(function(id){if(id in base)base[id]+=it.price/it.who.length})});
-  var sub=subtotal(),total=r2(sub+(parseFloat($("tax").value)||0)+(parseFloat($("tip").value)||0));
+  var sub=subtotal(),total=r2(sub+(parseFloat($("tax").value)||0)+(parseFloat($("tip").value)||0)-(parseFloat($("disc").value)||0));
   c={owed:split(total,sel,sel.map(function(id){return base[id]}),payer),total:total,payer:payer,sub:sub}}
  c.multi=multi;c.paid={};if(multi)sel.forEach(function(id){if(paidAmt[id])c.paid[id]=r2(paidAmt[id])});else c.paid[payer]=c.total;
  c.paidSum=r2(Object.keys(c.paid).reduce(function(a,k){return a+c.paid[k]},0));return c}
@@ -1016,7 +1018,7 @@ function calc(){
  $("sums").innerHTML=sel.map(function(id){var v=c.owed[id]||0;return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><div style='flex:1'><div style='display:flex;justify-content:space-between'><span class='nm'>"+esc(id===ME?"You":pp(id).name)+(c.paid[id]?" <small>paid"+(c.multi?" "+money(c.paid[id]):"")+"</small>":"")+"</span><b>"+money(v)+"</b></div><div class='bar'><i style='width:"+(v/max*100)+"%;background:"+color(id)+"'></i></div></div></div>"}).join("");
  var warns=[],un=items.filter(function(i){return i.price&&!assigned(i)}).length;
  if(mode==="items"&&un)warns.push(un+" item"+(un>1?"s aren't":" isn't")+" assigned to anyone");
- var onReceipt=r2(c.sub+(parseFloat($("tax").value)||0)+ocrTip);if(mode==="items"&&ocrTotal&&Math.abs(ocrTotal-onReceipt)>0.01)warns.push("The receipt says "+money(ocrTotal)+" but items + tax come to "+money(onReceipt)+".");
+ var onReceipt=r2(c.sub+(parseFloat($("tax").value)||0)+ocrTip-(parseFloat($("disc").value)||0));if(mode==="items"&&ocrTotal&&Math.abs(ocrTotal-onReceipt)>0.01)warns.push("The receipt says "+money(ocrTotal)+" but items + tax − discount come to "+money(onReceipt)+".");
  var cur=($("cur").value||"").trim(),curBad=!/^[A-Za-z]{3}$/.test(cur);if(curBad)warns.push("Currency should be a 3-letter code like USD or INR.");
  var g=G.filter(function(g){return g.id==$("group").value})[0],out=g?sel.filter(function(id){return g.members.indexOf(id)<0}):[];
  if(out.length)warns.push(out.map(first).join(", ")+(out.length>1?" aren't":" isn't")+" in "+g.name+". Pick No group or remove them.");
@@ -1026,8 +1028,8 @@ function calc(){
  $("warn").innerHTML=warns.map(esc).join("<br>");show("warn",warns.length>0);
  var left=r2(c.total-c.paidSum),paidBad=c.multi&&Math.abs(left)>0.005;
  if(c.multi&&$("paidLeft"))$("paidLeft").textContent=paidBad?(left>0?money(left)+" still to assign":money(-left)+" too much"):"✓ Adds up to "+money(c.total);
- $("go").disabled=sending||c.total<=0||sel.length<2||(mode==="items"&&un>0)||paidBad||curBad||out.length>0||neg.length>0;
- $("go").textContent=sending?"Adding…":sel.length<2?"Pick a friend":c.total<=0?"Add items":paidBad?"Fix who paid":(curBad||out.length||neg.length)?"Fix the warning":"Review";
+ $("go").disabled=sending||c.total<=0||(mode==="items"&&un>0)||paidBad||curBad||out.length>0||neg.length>0;
+ $("go").textContent=sending?"Adding…":c.total<=0?"Add items":paidBad?"Fix who paid":(curBad||out.length||neg.length)?"Fix the warning":"Review";
  changed();
 }
 
@@ -1035,11 +1037,11 @@ function calc(){
 function closeSheets(){["rev","settings","pick"].forEach(function(id){$(id).classList.remove("show")});$("revBg").classList.remove("show");disarm()}
 function review(){var c=compute();last=c;
  $("shTitle").textContent=$("desc").value||"Receipt split";
- $("shSub").textContent=money(c.total)+" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"")+(catName()?" · "+catName():"")+($("note").value.trim()?" · “"+$("note").value.trim()+"”":"");
+ $("shSub").textContent=money(c.total)+((parseFloat($("disc").value)||0)?" (discount −"+money(parseFloat($("disc").value))+")":"")+(sel.length<2?" · just you":" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer)))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"")+(catName()?" · "+catName():"")+($("note").value.trim()?" · “"+$("note").value.trim()+"”":"");
  $("shList").innerHTML=sel.map(function(id){var net=r2((c.paid[id]||0)-(c.owed[id]||0));return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(id===ME?"You":pp(id).name)+"<br><small>share "+money(c.owed[id]||0)+(c.paid[id]?" · paid "+money(c.paid[id]):"")+"</small></span><b style='color:"+(Math.abs(net)<0.005?"var(--mute)":net>0?"var(--acc2)":"var(--neg)")+"'>"+(Math.abs(net)<0.005?"settled":(net>0?"gets back ":"owes ")+money(Math.abs(net)))+"</b></div>"}).join("");
  $("rev").classList.add("show");$("revBg").classList.add("show")}
 function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?sel.filter(function(id){return i.units[id]}).map(function(id){return first(id)+" "+i.units[id]}).join(", "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
- if(mode==="items"){var tx=parseFloat($("tax").value)||0,tp=parseFloat($("tip").value)||0;if(tx)details+="\nTax "+tx.toFixed(2);if(tp)details+="\nTip "+tp.toFixed(2)}
+ if(mode==="items"){var tx=parseFloat($("tax").value)||0,tp=parseFloat($("tip").value)||0;if(tx)details+="\nTax "+tx.toFixed(2);if(tp)details+="\nTip "+tp.toFixed(2);var dc=parseFloat($("disc").value)||0;if(dc)details+="\nDiscount -"+dc.toFixed(2)}
  closeSheets();$("go").disabled=true;$("go").textContent="Adding…";
  act("submit",{hasPhoto:hasPhoto,date:$("date").value,desc:$("desc").value.trim()||"Receipt split",note:$("note").value.trim(),cat:+$("cat").value||0,cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details+"\n— via SplitReceipt"})}
 window.sent=function(ok,msg){sending=false;if(ok){$("doneSub").textContent=msg;$("doneCheck").textContent="Checking Splitwise…";$("doneCheck").style.color="";$("undoBtn").disabled=false;$("undoBtn").textContent="↩︎ Undo";document.querySelector(".done h2").textContent="Added to Splitwise";document.querySelector(".done .ck").textContent="✓";$("done").style.display="flex"}else{toast(msg+" Your split is saved, so you can try again.",5000);calc()}};
@@ -1198,7 +1200,7 @@ while (open) {
         let noteMsg = "";
         if (d.note && lastId) { try { await sw("create_comment", { expense_id: lastId, content: d.note }); } catch (e) { noteMsg = " · note not added"; } }
         const others = ids.filter(id => id !== data.me.id).length;
-        await js(`sent(true, ${J(fmt(d.total, d.cur) + " split with " + others + " " + (others === 1 ? "person" : "people"))})`);
+        await js(`sent(true, ${J(fmt(d.total, d.cur) + (others ? " split with " + others + " " + (others === 1 ? "person" : "people") : " added just for you"))})`);
         try {
           const e = (await sw("get_expense/" + lastId)).expense;
           const ok = e && !e.deleted_at && Math.abs(parseFloat(e.cost) - d.total) < 0.005 && e.users.length === ids.length;

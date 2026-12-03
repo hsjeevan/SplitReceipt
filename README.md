@@ -49,6 +49,8 @@ No receipt? Tap **Add manually** and type the items or a total.
 - **Share to scan.** Share a receipt photo from any app straight to Scan Receipt.
 - **Reads the receipt.** It finds the items, tax, tip and total, and checks that they add up.
 - **Quantities.** "2 Coffee" or "Fries x3" gets a counter, so you can take 1 of the 3 sodas and a friend takes 2.
+- **Discount.** Enter a coupon or savings amount; it comes off the total and is shared in proportion, like tax.
+- **Just for you.** Post an expense with no friends added, for your own tracking.
 - **Split by item or evenly.** Tax and tip are shared in proportion to what each person had. You can pick a group, who paid, or several payers.
 - **Store, date and category.** Filled in from the receipt, and you can change them. Add an optional note.
 - **✨ Re-read.** If the scan looks wrong, Apple Intelligence reads the photo again: store, date, category and every item.
@@ -119,7 +121,7 @@ The shortcut runs Scriptable's **Run Script** (script `SplitReceipt`, input type
 ```
 SPLITRECEIPT-AI
 {"store": "...", "date": "YYYY-MM-DD", "category": "Dining out",
- "items": [{"name": "Burger", "qty": 1, "price": 9.5}], "tax": 0.8, "tip": 0, "total": 10.3}
+ "items": [{"name": "Burger", "qty": 1, "price": 9.5}], "tax": 0.8, "tip": 0, "discount": 0, "total": 10.3}
 ---SPLITRECEIPT-IMAGE---
 <base64 JPEG of the photo, so the app shows it again>
 ```

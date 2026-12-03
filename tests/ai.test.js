@@ -29,4 +29,7 @@ check("garbage → null", parseAI("Sorry, I can't read that.") === null && parse
 r = parseAI('{"store":"Shell","category":"Gas/fuel","items":[{"name":"Fuel","price":40}],"total":40}');
 check("category kept", r && r.category === "Gas/fuel");
 
+r = parseAI('{"items":[{"name":"Pizza","price":20},{"name":"Soda","price":3}],"tax":1.84,"discount":"5.00","total":19.84}');
+check("discount read and counted in the check", r && r.discount === 5 && r.checked);
+
 process.exit(fails ? 1 : 0);
