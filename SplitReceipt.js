@@ -329,6 +329,16 @@ function finish(out) {
   return out;
 }
 
+// A shared image (WhatsApp, Files…) could be anything: only treat it as a receipt when
+// prices and a total were found, or the usual receipt words are there.
+function looksLikeReceipt(text, r) {
+  text = String(text || "");
+  if (r && r.items.length && r.total > 0) return true;
+  const words = (text.match(/\b(sub-?total|total|tax|amount due|balance due|change due|cash|visa|mastercard|receipt|qty)\b/gi) || []).length;
+  const prices = (text.match(/\d+[.,]\d{2}\b/g) || []).length;
+  return words >= 2 && prices >= 2;
+}
+
 // Apple Intelligence's reply (from the Scan Receipt shortcut's re-read branch): JSON, maybe
 // wrapped in code fences or chatter. Returns the same shape as parseReceipt(), or null.
 function parseAI(raw) {
@@ -514,6 +524,12 @@ else if (args.shortcutParameter) {
   incoming = splitScan(args.shortcutParameter);
 }
 else if (q.source === "clip") notice = "This shortcut is out of date. Update it in Settings → Install / update.";
+const SHARED = "SPLITRECEIPT-SHARED";
+if (incoming && incoming.text.trimStart().startsWith(SHARED)) {
+  incoming.text = incoming.text.trimStart().slice(SHARED.length).replace(/^\s*\n/, "");
+  const r = incoming.text.trim() ? parseReceipt(incoming.text) : null;
+  if (!looksLikeReceipt(incoming.text, r)) { incoming = null; notice = "This doesn't look like a receipt — your current split is unchanged"; }
+}
 if (incoming) {
   ocrText = incoming.text;
   if (incoming.b64.length > 100) { photo = incoming.b64; fm.writeString(PHOTO, photo); }

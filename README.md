@@ -40,10 +40,13 @@ Optional: long-press the Home Screen, add a **Scriptable** widget, tap it and ch
 4. Tap **Review**, then **Add to Splitwise**.
 5. Made a mistake? Tap **Undo**.
 
+Got the receipt in WhatsApp, Photos or Files? Tap **Share → Scan Receipt** and it skips the menu. If the image isn't a receipt, your current split stays as it was.
+
 No receipt? Tap **Add manually** and type the items or a total.
 
 ## Features
 
+- **Share to scan.** Share a receipt photo from any app straight to Scan Receipt.
 - **Reads the receipt.** It finds the items, tax, tip and total, and checks that they add up.
 - **Quantities.** "2 Coffee" or "Fries x3" gets a counter, so you can take 1 of the 3 sodas and a friend takes 2.
 - **Split by item or evenly.** Tax and tip are shared in proportion to what each person had. You can pick a group, who paid, or several payers.
@@ -99,7 +102,7 @@ On a phone: scan, post with a friend using a description containing **TEST**, ch
 
 The shortcut runs Scriptable's **Run Script** (script `SplitReceipt`, input type Text). The script reads it as `args.shortcutParameter`. Nothing goes through the clipboard.
 
-**Scan:**
+**Scan** (the first line is `SPLITRECEIPT-SHARED` when the image came from the share sheet; the app then checks it looks like a receipt):
 
 ```
 <recognised text>
