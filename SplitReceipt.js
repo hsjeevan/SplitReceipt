@@ -1028,8 +1028,8 @@ function calc(){
  $("warn").innerHTML=warns.map(esc).join("<br>");show("warn",warns.length>0);
  var left=r2(c.total-c.paidSum),paidBad=c.multi&&Math.abs(left)>0.005;
  if(c.multi&&$("paidLeft"))$("paidLeft").textContent=paidBad?(left>0?money(left)+" still to assign":money(-left)+" too much"):"✓ Adds up to "+money(c.total);
- $("go").disabled=sending||c.total<=0||(mode==="items"&&un>0)||paidBad||curBad||out.length>0||neg.length>0;
- $("go").textContent=sending?"Adding…":c.total<=0?"Add items":paidBad?"Fix who paid":(curBad||out.length||neg.length)?"Fix the warning":"Review";
+ $("go").disabled=sending||c.total<=0||sel.length<2||(mode==="items"&&un>0)||paidBad||curBad||out.length>0||neg.length>0;
+ $("go").textContent=sending?"Adding…":sel.length<2?"Pick a friend":c.total<=0?"Add items":paidBad?"Fix who paid":(curBad||out.length||neg.length)?"Fix the warning":"Review";
  changed();
 }
 
@@ -1037,7 +1037,7 @@ function calc(){
 function closeSheets(){["rev","settings","pick"].forEach(function(id){$(id).classList.remove("show")});$("revBg").classList.remove("show");disarm()}
 function review(){var c=compute();last=c;
  $("shTitle").textContent=$("desc").value||"Receipt split";
- $("shSub").textContent=money(c.total)+((parseFloat($("disc").value)||0)?" (discount −"+money(parseFloat($("disc").value))+")":"")+(sel.length<2?" · just you":" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer)))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"")+(catName()?" · "+catName():"")+($("note").value.trim()?" · “"+$("note").value.trim()+"”":"");
+ $("shSub").textContent=money(c.total)+((parseFloat($("disc").value)||0)?" (discount −"+money(parseFloat($("disc").value))+")":"")+(" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"")+(catName()?" · "+catName():"")+($("note").value.trim()?" · “"+$("note").value.trim()+"”":"");
  $("shList").innerHTML=sel.map(function(id){var net=r2((c.paid[id]||0)-(c.owed[id]||0));return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(id===ME?"You":pp(id).name)+"<br><small>share "+money(c.owed[id]||0)+(c.paid[id]?" · paid "+money(c.paid[id]):"")+"</small></span><b style='color:"+(Math.abs(net)<0.005?"var(--mute)":net>0?"var(--acc2)":"var(--neg)")+"'>"+(Math.abs(net)<0.005?"settled":(net>0?"gets back ":"owes ")+money(Math.abs(net)))+"</b></div>"}).join("");
  $("rev").classList.add("show");$("revBg").classList.add("show")}
 function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?sel.filter(function(id){return i.units[id]}).map(function(id){return first(id)+" "+i.units[id]}).join(", "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
@@ -1200,7 +1200,7 @@ while (open) {
         let noteMsg = "";
         if (d.note && lastId) { try { await sw("create_comment", { expense_id: lastId, content: d.note }); } catch (e) { noteMsg = " · note not added"; } }
         const others = ids.filter(id => id !== data.me.id).length;
-        await js(`sent(true, ${J(fmt(d.total, d.cur) + (others ? " split with " + others + " " + (others === 1 ? "person" : "people") : " added just for you"))})`);
+        await js(`sent(true, ${J(fmt(d.total, d.cur) + " split with " + others + " " + (others === 1 ? "person" : "people"))})`);
         try {
           const e = (await sw("get_expense/" + lastId)).expense;
           const ok = e && !e.deleted_at && Math.abs(parseFloat(e.cost) - d.total) < 0.005 && e.users.length === ids.length;

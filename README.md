@@ -50,7 +50,6 @@ No receipt? Tap **Add manually** and type the items or a total.
 - **Reads the receipt.** It finds the items, tax, tip and total, and checks that they add up.
 - **Quantities.** "2 Coffee" or "Fries x3" gets a counter, so you can take 1 of the 3 sodas and a friend takes 2.
 - **Discount.** Enter a coupon or savings amount; it comes off the total and is shared in proportion, like tax.
-- **Just for you.** Post an expense with no friends added, for your own tracking.
 - **Split by item or evenly.** Tax and tip are shared in proportion to what each person had. You can pick a group, who paid, or several payers.
 - **Store, date and category.** Filled in from the receipt, and you can change them. Add an optional note.
 - **✨ Re-read.** If the scan looks wrong, Apple Intelligence reads the photo again: store, date, category and every item.
