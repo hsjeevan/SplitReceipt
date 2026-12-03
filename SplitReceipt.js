@@ -1022,8 +1022,8 @@ function calc(){
  var cur=($("cur").value||"").trim(),curBad=!/^[A-Za-z]{3}$/.test(cur);if(curBad)warns.push("Currency should be a 3-letter code like USD or INR.");
  var g=G.filter(function(g){return g.id==$("group").value})[0],out=g?sel.filter(function(id){return g.members.indexOf(id)<0}):[];
  if(out.length)warns.push(out.map(first).join(", ")+(out.length>1?" aren't":" isn't")+" in "+g.name+". Pick No group or remove them.");
- if(c.total<0)warns.push("The total can't be negative.");
- var neg=sel.filter(function(id){return(c.owed[id]||0)<0});
+ var pend=mode==="items"&&un>0;if(c.total<0&&!pend)warns.push("The total can't be negative.");
+ var neg=pend?[]:sel.filter(function(id){return(c.owed[id]||0)<0});
  if(neg.length)warns.push(neg.map(first).join(", ")+(neg.length>1?"'s shares are":"'s share is")+" below zero. Move the discount to more people.");
  $("warn").innerHTML=warns.map(esc).join("<br>");show("warn",warns.length>0);
  var left=r2(c.total-c.paidSum),paidBad=c.multi&&Math.abs(left)>0.005;
@@ -1037,7 +1037,7 @@ function calc(){
 function closeSheets(){["rev","settings","pick"].forEach(function(id){$(id).classList.remove("show")});$("revBg").classList.remove("show");disarm()}
 function review(){var c=compute();last=c;
  $("shTitle").textContent=$("desc").value||"Receipt split";
- $("shSub").textContent=money(c.total)+((parseFloat($("disc").value)||0)?" (discount −"+money(parseFloat($("disc").value))+")":"")+(" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"")+(catName()?" · "+catName():"")+($("note").value.trim()?" · “"+$("note").value.trim()+"”":"");
+ $("shSub").textContent=money(c.total)+((parseFloat($("disc").value)||0)?" (discount −"+money(parseFloat($("disc").value))+")":"")+" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"")+(catName()?" · "+catName():"")+($("note").value.trim()?" · “"+$("note").value.trim()+"”":"");
  $("shList").innerHTML=sel.map(function(id){var net=r2((c.paid[id]||0)-(c.owed[id]||0));return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(id===ME?"You":pp(id).name)+"<br><small>share "+money(c.owed[id]||0)+(c.paid[id]?" · paid "+money(c.paid[id]):"")+"</small></span><b style='color:"+(Math.abs(net)<0.005?"var(--mute)":net>0?"var(--acc2)":"var(--neg)")+"'>"+(Math.abs(net)<0.005?"settled":(net>0?"gets back ":"owes ")+money(Math.abs(net)))+"</b></div>"}).join("");
  $("rev").classList.add("show");$("revBg").classList.add("show")}
 function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?sel.filter(function(id){return i.units[id]}).map(function(id){return first(id)+" "+i.units[id]}).join(", "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
