@@ -488,12 +488,25 @@ const foundMsg = r => !r.items.length ? "Couldn't find prices — add the items 
 
 // The shortcut's re-read branch asks for the saved photo first: hand it back with no UI.
 const PHOTO_ASK = "SPLITRECEIPT-PHOTO", AI_MARK = "SPLITRECEIPT-AI";
-const rawParam = Array.isArray(args.shortcutParameter) ? args.shortcutParameter.join("\n") : args.shortcutParameter;
-if (typeof rawParam === "string" && rawParam.trim() === PHOTO_ASK) {
+const INBOX = fm.joinPath(fm.documentsDirectory(), "splitreceipt-inbox.txt");
+let param = args.shortcutParameter;
+if (Array.isArray(param)) param = param.join("\n");
+if (param && typeof param === "object") param = String(param.text || "") + "\n" + MARK + "\n" + String(param.image || "");
+if (typeof param === "string" && param.trim() === PHOTO_ASK) {
   Script.setShortcutOutput(fm.fileExists(PHOTO) ? fm.readString(PHOTO) : "");
   Script.complete();
   return;
 }
+// Handed a scan by the shortcut: save it, end at once so the shortcut finishes (Run Script waits
+// for the script, and requests stalled while it waited), then reopen as a normal app run.
+if (typeof param === "string" && param.trim()) {
+  fm.writeString(INBOX, param);
+  Safari.open("scriptable:///run/" + encodeURIComponent(Script.name()) + "?inbox=1");
+  Script.complete();
+  return;
+}
+if (q.inbox && fm.fileExists(INBOX)) { param = fm.readString(INBOX); fm.remove(INBOX); }
+const rawParam = param;
 
 let data = null, loadErr = "", refreshing = null;
 const cached = Keychain.contains(KC_SW) ? readJSON(CACHE) : null;
@@ -522,9 +535,9 @@ if (typeof rawParam === "string" && rawParam.trimStart().startsWith(AI_MARK)) {
   if (ai) notice += back.b64.length > 100 ? " · photo ✓" : " · no photo received";
   if (ai) { ai.keep = true; receipt = ai; }
 }
-else if (args.shortcutParameter) {
-  // the scan came straight from the shortcut's Run Script action: nothing touched the clipboard
-  incoming = splitScan(args.shortcutParameter);
+else if (typeof rawParam === "string" && rawParam.trim()) {
+  // the scan the shortcut handed over (saved to the inbox file, then reopened)
+  incoming = splitScan(rawParam);
 }
 else if (q.source === "clip") notice = "This shortcut is out of date. Update it in Settings → Install / update.";
 const SHARED = "SPLITRECEIPT-SHARED";
