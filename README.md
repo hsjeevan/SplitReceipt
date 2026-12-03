@@ -40,7 +40,7 @@ Optional: long-press the Home Screen, add a **Scriptable** widget, tap it and ch
 4. Tap **Review**, then **Add to Splitwise**.
 5. Made a mistake? Tap **Undo**.
 
-Got the receipt in WhatsApp, Photos or Files? Tap **Share → Scan Receipt** and it skips the menu. If the image isn't a receipt, your current split stays as it was.
+Got the receipt in WhatsApp, Photos or Files? Tap **Share → Scan Receipt** and it skips the menu.
 
 No receipt? Tap **Add manually** and type the items or a total.
 
@@ -104,7 +104,7 @@ On a phone: scan, post with a friend using a description containing **TEST**, ch
 
 The shortcut runs Scriptable's **Run Script** (script `SplitReceipt`, input type Text). The script reads it as `args.shortcutParameter`. Nothing goes through the clipboard.
 
-**Scan** (the first line is `SPLITRECEIPT-SHARED` when the image came from the share sheet; the app then checks it looks like a receipt):
+**Scan** (the first line is `SPLITRECEIPT-SHARED` when the image came from the share sheet):
 
 ```
 <recognised text>

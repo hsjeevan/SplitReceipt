@@ -40,16 +40,4 @@ for (const [t, want] of [["2/22/26 12:09 PM", "2026-02-22"], ["Date 22/11/2026",
 }
 const tc = tidy("CHICKEN BBQ PIZZA"), tcOk = tc === "Chicken BBQ Pizza";
 if (!tcOk) fail++; console.log(tcOk ? "PASS" : "FAIL", "title case keeps short codes", tcOk ? "" : tc);
-// looksLikeReceipt(): shared images must look like a receipt
-{
-  const lr = new Function(src.slice(start, end) + ";return looksLikeReceipt")();
-  const ok = (name, cond) => { console.log((cond ? "PASS " : "FAIL ") + name); if (!cond) fail++; };
-  const rc = "Burger Spot\nBurger 9.50\nFries 3.00\nSoda 2.00\nSubtotal 14.50\nTax 1.16\nTotal 15.66";
-  ok("receipt looks like a receipt", lr(rc, parseReceipt(rc)));
-  const chat = "See you at 7?\nSure! Bring snacks\nRunning 10 mins late";
-  ok("chat screenshot is not a receipt", !lr(chat, parseReceipt(chat)));
-  const meme = "WHEN THE WEEKEND\nFINALLY ARRIVES";
-  ok("meme text is not a receipt", !lr(meme, parseReceipt(meme)));
-  ok("empty text is not a receipt", !lr("", null));
-}
 process.exit(fail ? 1 : 0);
