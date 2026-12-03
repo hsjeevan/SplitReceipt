@@ -120,6 +120,8 @@ The shortcut runs Scriptable's **Run Script** (script `SplitReceipt`, input type
 SPLITRECEIPT-AI
 {"store": "...", "date": "YYYY-MM-DD", "category": "Dining out",
  "items": [{"name": "Burger", "qty": 1, "price": 9.5}], "tax": 0.8, "tip": 0, "total": 10.3}
+---SPLITRECEIPT-IMAGE---
+<base64 JPEG of the photo, so the app shows it again>
 ```
 
 Other launch URLs: `scriptable:///run/SplitReceipt` opens the app, and `?mode=manual` opens it ready to add items.

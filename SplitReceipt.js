@@ -514,7 +514,9 @@ else if (Keychain.contains(KC_SW)) {
 let receipt = null, notice = "", photo = "", ocrText = "";
 let incoming = null, ai = null;
 if (typeof rawParam === "string" && rawParam.trimStart().startsWith(AI_MARK)) {
-  ai = parseAI(rawParam.trimStart().slice(AI_MARK.length));
+  const back = splitScan(rawParam.trimStart().slice(AI_MARK.length));   // newer shortcuts send the photo back too
+  ai = parseAI(back.text);
+  if (back.b64.length > 100) { photo = back.b64; fm.writeString(PHOTO, photo); }
   notice = !ai ? "Apple Intelligence couldn't read this receipt"
     : "✨ Apple Intelligence found " + ai.items.length + " item" + (ai.items.length > 1 ? "s" : "") + (ai.checked ? " · ✓ they add up" : " · check them against the photo");
   if (ai) { ai.keep = true; receipt = ai; }
