@@ -62,6 +62,7 @@ No receipt? Tap **Add manually** and type the items or a total.
 - The text is read on your phone.
 - **✨ Re-read** (only when you tap it) sends the photo to Apple's Private Cloud Compute, which Apple says doesn't keep it.
 - The only network calls go to Splitwise, using your key. The key is stored in the iOS Keychain.
+- The latest receipt photo is also kept as one file in `iCloud Drive/Shortcuts/SplitReceipt/`, replaced on every scan, so ✨ Re-read can use it.
 - Friends, the draft, the last photo and settings are saved in Scriptable. **⚙︎ → Clear saved app data** removes them.
 
 ## Troubleshooting
@@ -111,7 +112,7 @@ The shortcut runs Scriptable's **Run Script** (script `SplitReceipt`, input type
 ```
 
 **Re-read** (`shortcuts://run-shortcut?name=Scan%20Receipt&input=text&text=reread`):
-1. The shortcut runs the script with `SPLITRECEIPT-PHOTO`. The script returns the saved photo with `Script.setShortcutOutput` and shows nothing.
+1. Each scan saves its resized photo to `iCloud Drive/Shortcuts/SplitReceipt/receipt.jpg`. Re-read reads that file, so it never calls Scriptable mid-run (this broke after a share-sheet scan).
 2. **Use Model** (the Cloud model) reads the photo.
 3. The shortcut runs the script with its reply:
 
