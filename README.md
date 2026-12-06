@@ -56,7 +56,8 @@ No receipt? Tap **Add manually** and type the items or a total.
 - **View photo.** Zoom in to check the items against the receipt.
 - **Photo attached.** The receipt photo is added to the Splitwise expense.
 - **Drafts.** Your split is saved as you go and comes back for 12 hours. **Start over** clears it, with Undo.
-- **Widget.** Your share this month and recent amounts, never names. The small widget can start a scan straight away.
+- **Widget.** Says hi with your first name and shows your last split, with Scan and Add buttons. It makes no network calls. The small widget can start a scan straight away.
+- **Names on every button.** Tap a person's name under each item to say who had it.
 
 ## Privacy
 
@@ -64,7 +65,7 @@ No receipt? Tap **Add manually** and type the items or a total.
 - **✨ Re-read** (only when you tap it) sends the photo to Apple's Private Cloud Compute, which Apple says doesn't keep it.
 - The only network calls go to Splitwise, using your key. The key is stored in the iOS Keychain.
 - The latest receipt photo is also kept as one file in `iCloud Drive/Shortcuts/SplitReceipt/`, replaced on every scan, so ✨ Re-read can use it.
-- Friends, the draft, the last photo and settings are saved in Scriptable. **⚙︎ → Clear saved app data** removes them.
+- Friends, the draft, the last photo, settings and a short log of your last 20 posts (amount, description, friend ids) are saved in Scriptable. **⚙︎ → Clear saved app data** removes them.
 
 ## Troubleshooting
 
@@ -98,7 +99,7 @@ Every line must print `PASS`. Syntax check (the script uses top-level `await`, l
 node -e 'new (Object.getPrototypeOf(async function(){}).constructor)(require("fs").readFileSync("SplitReceipt.js","utf8"))'
 ```
 
-On a phone: scan, post with a friend using a description containing **TEST**, check it in Splitwise, then tap **Undo**.
+On a phone: scan, post with a test friend using a description containing **TEST**, check it in Splitwise, then tap **Undo**.
 
 ### How the shortcut talks to the script
 
@@ -139,14 +140,14 @@ shortcuts sign --mode anyone --input Shortcut.wflow --output "shortcut/Scan Rece
 
 Base URL `https://secure.splitwise.com/api/v3.0/`, header `Authorization: Bearer <API key>`.
 
-- **Read:** `get_current_user`, `get_friends`, `get_groups`, `get_categories`, `get_expenses`.
-- **Write:** `create_expense` (multipart when the receipt photo is attached), `create_comment` for the note, `get_expense/{id}` to confirm, and `delete_expense/{id}` for Undo.
+- **Read (cached):** `get_current_user` (until you disconnect), `get_categories` (30 days), `get_friends` and `get_groups` (once a day, or ⚙︎ → Refresh). The widget makes no calls.
+- **Write:** one `create_expense` per split (multipart with the receipt photo; the note goes in the expense's notes, and Splitwise's reply confirms it), `update_expense/{id}` only if the photo needs a retry, and `delete_expense/{id}` for Undo.
 
 ### Rules
 
 - **No real data in the repo:** no real receipts, photos, names or API keys.
 - **One file:** everything stays in `SplitReceipt.js`, so people can paste a single script.
-- **The widget never shows names.**
+- **The widget never shows friends' names** (only your own first name).
 
 ## License and credits
 

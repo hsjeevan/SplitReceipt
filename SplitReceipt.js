@@ -22,6 +22,7 @@ const INSTALL_URL = SHORTCUT_FILE;   // Safari downloads the signed .shortcut an
 const OPEN_URL = "scriptable:///run/" + encodeURIComponent(NAME);
 const fm = FileManager.local();
 const CACHE = fm.joinPath(fm.documentsDirectory(), "splitreceipt-cache.json");
+const LOG = fm.joinPath(fm.documentsDirectory(), "splitreceipt-log.json");   // your last 20 posts: {t, id, d, a, c, ids}
 const STATE = fm.joinPath(fm.documentsDirectory(), "splitreceipt-state.json");
 const SETTINGS = fm.joinPath(fm.documentsDirectory(), "splitreceipt-settings.json");
 const PHOTO = fm.joinPath(fm.documentsDirectory(), "splitreceipt-photo.txt");
@@ -57,56 +58,40 @@ async function swMultipart(path, fields, file) {
   return j;
 }
 
-async function loadData() {
-  const [me, friends, groups, expenses, categories] = await Promise.all([
-    sw("get_current_user").then(j => j.user),
-    sw("get_friends").then(j => j.friends),
-    sw("get_groups").then(j => j.groups.filter(g => g.id !== 0)),
-    sw("get_expenses?limit=200").then(j => j.expenses || []).catch(() => []),
-    sw("get_categories").then(j => j.categories || []).catch(() => []),
+// Splitwise reads are kept to a minimum: you, categories and friends/groups are cached
+// (you until you disconnect, categories 30 days, friends/groups 24 h or ⚙︎ Refresh).
+const DAY = 864e5;
+const readLog = () => readJSON(LOG) || [];
+const picOf = u => { const p = (u.picture && (u.picture.medium || u.picture.small)) || ""; return /\/defaults?\//.test(p) ? "" : p; };
+const cacheFresh = c => !!(c && c.me && c.people && c.at && Date.now() - c.at < DAY);
+async function loadData(force) {
+  const old = readJSON(CACHE) || {};
+  const needMe = force || !(old.me && old.me.id && old.people && old.people.length);
+  const needCats = force || !(old.cats && old.cats.length) || Date.now() - (old.catsAt || 0) > 30 * DAY;
+  const [me, friends, groups, categories] = await Promise.all([
+    needMe ? sw("get_current_user").then(j => j.user) : null,
+    sw("get_friends").then(j => j.friends || []),
+    sw("get_groups").then(j => (j.groups || []).filter(g => g.id !== 0)),
+    needCats ? sw("get_categories").then(j => j.categories || []).catch(() => null) : null,
   ]);
-  // most recent shared expense per person
+  // who you split with most recently, from this phone's own post log
   const last = {};
-  for (const e of expenses) {
-    if (e.deleted_at) continue;
-    const t = Date.parse(e.date || e.created_at) || 0;
-    for (const u of e.users || []) {
-      const id = u.user_id || (u.user && u.user.id);
-      if (id && (!last[id] || last[id] < t)) last[id] = t;
-    }
-  }
+  for (const e of readLog()) for (const id of e.ids || []) if (!last[id] || last[id] < e.t) last[id] = e.t;
   const when = f => last[f.id] || Date.parse(f.updated_at) || 0;
   friends.sort((a, b) => when(b) - when(a));
   groups.sort((a, b) => (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0));
-  const cur = me.default_currency || "USD";
-  const bal = f => (f.balance || []).filter(b => b.currency_code === cur).reduce((s, b) => s + parseFloat(b.amount), 0);
-  const mine = e => (e.users || []).find(u => (u.user_id || (u.user && u.user.id)) === me.id) || {};
-  const now = new Date();
-  const thisMonth = expenses.filter(e => { const d = new Date(e.date || e.created_at);
-    return !e.deleted_at && !e.payment && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); });
+  const meInfo = me ? { id: me.id, name: me.first_name, full: [me.first_name, me.last_name].filter(Boolean).join(" "),
+    email: (me.email || "").replace(/^(.).*?(.)?@/, (m, a, b) => a + "•••" + (b || "") + "@"), cur: me.default_currency || "USD" } : old.me;
+  const mePerson = me ? { id: me.id, name: "You", pic: picOf(me), recent: false } : old.people[0];
   const data = {
-    me: { id: me.id, name: me.first_name, full: [me.first_name, me.last_name].filter(Boolean).join(" "),
-      email: (me.email || "").replace(/^(.).*?(.)?@/, (m, a, b) => a + "•••" + (b || "") + "@"), cur },
-    people: [me, ...friends].map(u => ({
-      id: u.id,
-      name: u.id === me.id ? "You" : [u.first_name, u.last_name].filter(Boolean).join(" "),
-      pic: (u.picture && (u.picture.medium || u.picture.small)) || "",
-      bal: u.id === me.id ? 0 : +bal(u).toFixed(2),
-      recent: u.id !== me.id && !!last[u.id],
-    })),
+    me: meInfo,
+    people: [mePerson, ...friends.map(u => ({
+      id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(" "), pic: picOf(u), recent: !!last[u.id],
+    }))],
     groups: groups.map(g => ({ id: g.id, name: g.name, members: g.members.map(m => m.id) })),
     // Splitwise's own categories, flattened: {id, name, parent}
-    cats: categories.flatMap(c => (c.subcategories || []).map(s => ({ id: s.id, name: s.name, parent: c.name }))),
-    // recent splits for the widget: what, when and how much. Never names.
-    splits: expenses.filter(e => !e.deleted_at && !e.payment).slice(0, 8).map(e => ({
-      d: e.description || "Expense",
-      t: Date.parse(e.date || e.created_at) || 0,
-      a: +parseFloat(e.cost || 0).toFixed(2),
-      c: e.currency_code || cur,
-      n: +parseFloat(mine(e).net_balance || 0).toFixed(2),
-    })),
-    month: thisMonth.length,
-    spent: +thisMonth.filter(e => (e.currency_code || cur) === cur).reduce((t, e) => t + parseFloat(mine(e).owed_share || 0), 0).toFixed(2),
+    cats: categories ? categories.flatMap(c => (c.subcategories || []).map(s => ({ id: s.id, name: s.name, parent: c.name }))) : old.cats || [],
+    catsAt: categories ? Date.now() : old.catsAt || 0,
     at: Date.now(),
   };
   writeJSON(CACHE, data);
@@ -360,10 +345,11 @@ const fmt = (n, cur) => {
 };
 const COLORS = ["#1cc29f", "#5b8def", "#f6a04d", "#e05d8b", "#8d6be8", "#3fb6d3", "#e5c143", "#ef6a5a"];
 
+// The widget makes no network calls: your name from the cache, your last split from the post log.
 async function buildWidget() {
   const fam = config.widgetFamily || "medium";
-  let data = null;
-  if (Keychain.contains(KC_SW)) { try { data = await loadData(); } catch (e) { data = readJSON(CACHE); } }
+  const data = Keychain.contains(KC_SW) ? readJSON(CACHE) : null;
+  const lastPost = readLog()[0];
   const w = new ListWidget();
   const g = new LinearGradient();
   g.colors = [new Color("#0f3b31"), new Color("#0a1f1a")];
@@ -372,20 +358,20 @@ async function buildWidget() {
   w.setPadding(14, 14, 14, 14);
   const smallScan = (readJSON(SETTINGS) || {}).smallTap !== "open";
   w.url = OPEN_URL;   // medium/large: the background opens the app; the buttons scan or add
-  w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
+  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
   const MUTED = new Color("#8fb8ab");
 
   const head = w.addStack(); head.centerAlignContent();
   const ic = head.addImage(SFSymbol.named("doc.text.viewfinder").image);
   ic.imageSize = new Size(16, 16); ic.tintColor = new Color("#1cc29f");
   head.addSpacer(6);
-  const t = head.addText("Split Receipt"); t.font = Font.semiboldSystemFont(13); t.textColor = Color.white();
+  const name = data && data.me && data.me.name;
+  const t = head.addText(name ? "Hi, " + name : "Split Receipt"); t.font = Font.semiboldSystemFont(13); t.textColor = Color.white(); t.lineLimit = 1;
   head.addSpacer();
 
   if (!data) {
     w.addSpacer();
     const m = w.addText("Tap to set up"); m.font = Font.boldSystemFont(18); m.textColor = Color.white();
-    w.url = OPEN_URL;
     return w;
   }
   const ago = ts => {
@@ -395,38 +381,28 @@ async function buildWidget() {
   const money = (v, c) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: c || "USD" }).format(v); } catch (e) { return (c || "") + " " + v.toFixed(2); } };
   const button = (parent, label, symbol, url, primary) => {
     const b = parent.addStack(); b.centerAlignContent();
-    b.setPadding(7, 10, 7, 10); b.cornerRadius = 12;
+    b.setPadding(8, 12, 8, 12); b.cornerRadius = 12;
     b.backgroundColor = primary ? new Color("#1cc29f") : new Color("#ffffff", 0.1);
     b.url = url;
-    const i = b.addImage(SFSymbol.named(symbol).image); i.imageSize = new Size(13, 13); i.tintColor = Color.white();
-    b.addSpacer(5);
-    const tx = b.addText(label); tx.font = Font.semiboldSystemFont(12); tx.textColor = Color.white(); tx.lineLimit = 1;
+    const i = b.addImage(SFSymbol.named(symbol).image); i.imageSize = new Size(14, 14); i.tintColor = Color.white();
+    b.addSpacer(6);
+    const tx = b.addText(label); tx.font = Font.semiboldSystemFont(13); tx.textColor = Color.white(); tx.lineLimit = 1;
     return b;
   };
-  const splitRow = (parent, s) => {
-    const r = parent.addStack(); r.centerAlignContent();
-    const l = r.addStack(); l.layoutVertically();
-    const n = l.addText(s.d); n.font = Font.semiboldSystemFont(13); n.textColor = Color.white(); n.lineLimit = 1;
-    const m = l.addText(ago(s.t)); m.font = Font.systemFont(11); m.textColor = MUTED; m.lineLimit = 1;
-    r.addSpacer();
-    const v = r.addStack(); v.layoutVertically();
-    const tot = v.addText(money(s.a || 0, s.c)); tot.font = Font.semiboldRoundedSystemFont(13); tot.textColor = Color.white(); tot.rightAlignText();
-    if (s.n) { const nt = v.addText((s.n > 0 ? "+" : "−") + money(Math.abs(s.n), s.c)); nt.font = Font.mediumSystemFont(10); nt.rightAlignText();
-      nt.textColor = new Color(s.n > 0 ? "#1cc29f" : "#ff8a80"); }
-  };
-  const splits = data.splits || [];
-  const cur = (data.me && data.me.cur) || "USD";
-  const stat = (parent, size) => {
+  const lastBlock = (parent, size) => {
     const s = parent.addStack(); s.layoutVertically();
-    const v = s.addText(money(data.spent || 0, cur)); v.font = Font.boldRoundedSystemFont(size || 26); v.textColor = new Color("#1cc29f"); v.minimumScaleFactor = 0.6; v.lineLimit = 1;
-    const l = s.addText("your share · " + (data.month || 0) + (data.month === 1 ? " split" : " splits") + " this month"); l.font = Font.mediumSystemFont(10); l.textColor = MUTED; l.lineLimit = 2;
+    const l = s.addText(lastPost ? "LAST SPLIT · " + ago(lastPost.t).toUpperCase() : "NO SPLITS YET"); l.font = Font.semiboldSystemFont(10); l.textColor = MUTED; l.lineLimit = 1;
+    if (!lastPost) return;
+    s.addSpacer(2);
+    const v = s.addText(money(lastPost.a || 0, lastPost.c)); v.font = Font.boldRoundedSystemFont(size); v.textColor = new Color("#1cc29f"); v.minimumScaleFactor = 0.6; v.lineLimit = 1;
+    const d = s.addText(lastPost.d || "Receipt split"); d.font = Font.mediumSystemFont(12); d.textColor = Color.white(); d.lineLimit = 1;
   };
 
   if (fam === "small") {
     // a small widget has a single tap target
     w.url = smallScan ? SCAN_URL : OPEN_URL;
     w.addSpacer(8);
-    stat(w, 22);
+    lastBlock(w, 20);
     w.addSpacer();
     const b = w.addStack(); b.centerAlignContent(); b.setPadding(8, 10, 8, 10); b.cornerRadius = 12;
     b.backgroundColor = new Color("#1cc29f");
@@ -436,21 +412,14 @@ async function buildWidget() {
     b.addSpacer();
     return w;
   }
-  w.addSpacer(10);
-  const body = w.addStack();
-  const left = body.addStack(); left.layoutVertically();
-  stat(left);
-  left.addSpacer();
-  button(left, "Scan receipt", "camera.fill", SCAN_URL, true);
-  left.addSpacer(6);
-  button(left, "Add manually", "square.and.pencil", OPEN_URL + "?mode=manual", false);
-  body.addSpacer(14);
-  const right = body.addStack(); right.layoutVertically();
-  const rt = right.addText("RECENT SPLITS"); rt.font = Font.semiboldSystemFont(10); rt.textColor = MUTED;
-  right.addSpacer(6);
-  const big = fam === "large" || fam === "extraLarge";
-  if (!splits.length) { const e = right.addText("Nothing yet — scan your first receipt"); e.font = Font.systemFont(12); e.textColor = MUTED; }
-  splits.slice(0, big ? 6 : 3).forEach(s => { splitRow(right, s); right.addSpacer(big ? 9 : 5); });
+  w.addSpacer();
+  const body = w.addStack(); body.bottomAlignContent();
+  lastBlock(body, 24);
+  body.addSpacer();
+  const btns = body.addStack(); btns.layoutVertically();
+  button(btns, "Scan receipt", "camera.fill", SCAN_URL, true);
+  btns.addSpacer(6);
+  button(btns, "Add manually", "square.and.pencil", OPEN_URL + "?mode=manual", false);
   return w;
 }
 
@@ -503,9 +472,9 @@ const rawParam = param;
 let data = null, loadErr = "", refreshing = null;
 const cached = Keychain.contains(KC_SW) ? readJSON(CACHE) : null;
 if (cached && cached.me && cached.people) {
-  // Show the app at once from the saved friends and groups; fetch fresh ones while it's open.
+  // Show the app at once from the saved friends and groups; refetch them only once a day.
   data = cached;
-  refreshing = loadData().then(d => ({ d }), e => ({ e }));
+  if (!cacheFresh(cached)) refreshing = loadData().then(d => ({ d }), e => ({ e }));
 }
 else if (Keychain.contains(KC_SW)) {
   try { data = await loadData(); }
@@ -617,15 +586,16 @@ input:focus,textarea:focus{border-color:var(--acc)}
 .qty span{min-width:22px;text-align:center;font-size:13px;font-weight:700}
 .del{border:0;background:none;color:var(--mute);font-size:22px;width:32px;height:36px}
 .who{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
-.w{width:32px;height:32px;border:0;padding:0;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:800;color:#fff;opacity:.25;background:center/cover;transition:.12s}
-.w.on{opacity:1}
-.w.all{width:auto;padding:0 12px;border-radius:16px;background:var(--chip);color:var(--mute);opacity:1;font-size:12px}
+.w{height:32px;border:1.5px solid var(--line);padding:0 11px 0 4px;border-radius:16px;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--mute);background:none;opacity:.6;transition:.12s}
+.w .d{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-weight:800;color:#fff;background:center/cover;flex:none}
+.w.on{opacity:1;background:var(--acc);border-color:var(--acc);color:#fff}
+.w.on .d{outline:1.5px solid rgba(255,255,255,.7)}
+.w.all{padding:0 12px;border:0;border-radius:16px;background:var(--chip);color:var(--mute);opacity:1;font-size:12px}
 .w.all.on{background:var(--acc);color:#fff}
 .unitbtn{margin-left:auto;border:0;background:none;color:var(--acc2);font-size:13px;font-weight:600;padding:6px 0}
 .units{margin-top:6px;padding-left:10px;border-left:2px solid var(--line)}
 .unit{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--mute)}
 .unit .who{margin:0}
-.unit .w{width:28px;height:28px}
 .empty{color:var(--mute);text-align:center;padding:18px 8px;font-size:14px;line-height:1.5}
 .add{width:100%;margin-top:8px;border:1.5px dashed var(--line);background:none;color:var(--acc2);border-radius:14px;padding:12px;font-size:15px;font-weight:600;min-height:46px}
 .tips{display:flex;gap:6px;margin-top:10px}
@@ -846,11 +816,12 @@ function show(id,on){$(id).classList.toggle("hide",!on)}
 function aiShow(on){show("aiBtn",on);show("aiHint",on)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function pp(id){for(var i=0;i<P.length;i++)if(P[i].id===id)return P[i];return{id:id,name:"?",pic:""}}
-function first(id){return id===ME?"You":pp(id).name.split(" ")[0]}
+function first(id){if(id===ME)return"You";var n=pp(id).name.split(" "),f=n[0];return n[1]&&P.some(function(p){return p.id!==id&&p.id!==ME&&p.name.split(" ")[0]===f})?f+" "+n[1][0]+".":f}
 function ini(n){return n.split(" ").map(function(s){return s[0]||""}).join("").slice(0,2).toUpperCase()}
 function color(id){var i=P.indexOf(pp(id));return COL[(i<0?0:i)%COL.length]}
-function avStyle(id){var p=pp(id);return p.pic?"background-image:url("+p.pic+")":"background-color:"+color(id)}
-function avTxt(id){return pp(id).pic?"":esc(ini(pp(id).name))}
+function pic(id){var u=pp(id).pic||"";return /\/defaults?\//.test(u)?"":u}
+function avStyle(id){var u=pic(id);return u?"background-image:url("+u+")":"background-color:"+color(id)}
+function avTxt(id){return pic(id)?"":esc(ini(pp(id).name))}
 function money(n){try{return new Intl.NumberFormat(undefined,{style:"currency",currency:($("cur").value||"USD").toUpperCase()}).format(n)}catch(e){return(+n).toFixed(2)}}
 function r2(n){return Math.round(n*100)/100}
 var outbox=[];
@@ -889,7 +860,7 @@ window.start=function(data,opts){
  P=data.people;G=data.groups;ME=data.me.id;renderCats(data.cats);
  $("connect").style.display="none";show("main",true);
  var me=pp(ME);$("hello").textContent="Hi, "+(data.me.name||"there")+" 👋";
- $("meAv").setAttribute("style",me.pic?"background-image:url("+me.pic+")":"");$("meAv").textContent=me.pic?"":ini(data.me.name||"?");
+ $("meAv").setAttribute("style",pic(ME)?"background-image:url("+pic(ME)+")":"");$("meAv").textContent=pic(ME)?"":ini(data.me.name||"?");
  $("acAv").setAttribute("style",avStyle(ME));$("acAv").textContent=avTxt(ME);$("acName").textContent=data.me.full||data.me.name;$("acMail").textContent=data.me.email||"";
  $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(g){return"<option value='"+g.id+"'>"+esc(g.name)+"</option>"}).join("");
  resetForm(data.me.cur);
@@ -976,7 +947,7 @@ function setQty(i,d){var it=items[i];it.qty=Math.max(1,Math.min(50,it.qty+d));if
  if(it.byUnit){var over=took(it)-it.qty;for(var k=sel.length-1;k>=0&&over>0;k--){var id=sel[k],n=it.units[id]||0,cut=Math.min(n,over);it.units[id]=n-cut;over-=cut}}renderItems()}
 function byUnit(i){var it=items[i];it.byUnit=!it.byUnit;it.units=it.byUnit?mkUnits(it):null;renderItems()}
 function cnt(i,id,d){var it=items[i],n=(it.units[id]||0)+d;if(n<0)return;if(d>0&&took(it)>=it.qty){toast("All "+it.qty+" are taken. Lower someone else first.");return}it.units[id]=n;renderItems()}
-function avBtn(on,id,click){return"<button class='w "+(on?"on":"")+"' style='"+avStyle(id)+"' onclick='"+click+"'>"+avTxt(id)+"</button>"}
+function avBtn(on,id,click){return"<button class='w "+(on?"on":"")+"' onclick='"+click+"'><span class='d' style='"+avStyle(id)+"'>"+avTxt(id)+"</span>"+esc(first(id))+"</button>"}
 function renderItems(){
  if(!items.length){$("items").innerHTML="<div class='empty'>No items yet.<br>Scan a receipt, or tap <b>Add item</b>.</div>";return calc()}
  $("items").innerHTML=items.map(function(it,i){
@@ -1046,7 +1017,7 @@ function review(){var c=compute();last=c;
 function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?sel.filter(function(id){return i.units[id]}).map(function(id){return first(id)+" "+i.units[id]}).join(", "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
  if(mode==="items"){var tx=parseFloat($("tax").value)||0,tp=parseFloat($("tip").value)||0;if(tx)details+="\nTax "+tx.toFixed(2);if(tp)details+="\nTip "+tp.toFixed(2);var dc=parseFloat($("disc").value)||0;if(dc)details+="\nDiscount -"+dc.toFixed(2)}
  closeSheets();$("go").disabled=true;$("go").textContent="Adding…";
- act("submit",{hasPhoto:hasPhoto,date:$("date").value,desc:$("desc").value.trim()||"Receipt split",note:$("note").value.trim(),cat:+$("cat").value||0,cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details+"\n— via SplitReceipt"})}
+ act("submit",{hasPhoto:hasPhoto,date:$("date").value,desc:$("desc").value.trim()||"Receipt split",note:$("note").value.trim(),cat:+$("cat").value||0,cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details})}
 window.sent=function(ok,msg){sending=false;if(ok){$("doneSub").textContent=msg;$("doneCheck").textContent="Checking Splitwise…";$("doneCheck").style.color="";$("undoBtn").disabled=false;$("undoBtn").textContent="↩︎ Undo";document.querySelector(".done h2").textContent="Added to Splitwise";document.querySelector(".done .ck").textContent="✓";$("done").style.display="flex"}else{toast(msg+" Your split is saved, so you can try again.",5000);calc()}};
 window.verified=function(ok,msg){var e=$("doneCheck");e.textContent=msg;e.style.color=ok?"var(--acc2)":"var(--neg)"};
 window.undone=function(ok,msg){var b=$("undoBtn");b.textContent=msg;if(ok){document.querySelector(".done h2").textContent="Expense removed";document.querySelector(".done .ck").textContent="↩︎"}else b.disabled=false};
@@ -1116,7 +1087,7 @@ while (open) {
     case "pasteKey": await js("keyPasted(" + J((Pasteboard.paste() || "").trim()) + ")"); break;
     case "connect": {
       Keychain.set(KC_SW, d.key);
-      try { data = await loadData(); await js("start(" + J(data) + ",{notice:" + J("Connected — welcome, " + data.me.name + "!") + "})"); }
+      try { data = await loadData(true); await js("start(" + J(data) + ",{notice:" + J("Connected — welcome, " + data.me.name + "!") + "})"); }
       catch (e) { Keychain.remove(KC_SW); await js("connectFailed(" + J("Splitwise didn't accept that key (" + String(e.message || e).slice(0, 80) + ")") + ")"); }
       break;
     }
@@ -1152,22 +1123,22 @@ while (open) {
     case "iosSettings": await leave("app-settings:", d); break;
     case "install": await leave(INSTALL_URL, d); break;
     case "refresh":
-      try { data = await loadData(); await js("closeSheets();refreshData(" + J(data) + ");toast('Friends & groups refreshed')"); }
+      try { data = await loadData(true); await js("closeSheets();refreshData(" + J(data) + ");toast('Friends & groups refreshed')"); }
       catch (e) { await js("toast(" + J("Couldn't refresh: " + (e.message || e)) + ")"); }
       break;
     case "reset":
-      dropFiles(CACHE, STATE, PHOTO, SETTINGS); photo = ""; Object.assign(settings, { attach: true, smallTap: "scan" });
+      dropFiles(CACHE, STATE, PHOTO, SETTINGS, LOG); photo = ""; Object.assign(settings, { attach: true, smallTap: "scan" });
       if (d.what === "key") { Keychain.remove(KC_SW); data = null; await js("showConnect();toast('Disconnected from Splitwise')"); }
       else {
         let note = "App data cleared";
-        try { data = await loadData(); } catch (e) { note = "App data cleared · couldn't refresh friends"; }   // keep the data in memory
+        try { data = await loadData(true); } catch (e) { note = "App data cleared · couldn't refresh friends"; }   // keep the data in memory
         await js("closeSheets();start(" + J(data) + ",{notice:" + J(note) + "})");
       }
       break;
     case "undo":
       try {
         const r = lastId ? await sw("delete_expense/" + lastId, {}) : { success: false };
-        if (r.success) lastId = null;
+        if (r.success) { writeJSON(LOG, readLog().filter(e => e.id !== lastId)); lastId = null; }
         await js(`undone(${!!r.success}, ${J(r.success ? "Removed from Splitwise" : "Couldn't undo")})`);
       } catch (e) { await js(`undone(false, ${J("Couldn't undo: " + (e.message || e))})`); }
       break;
@@ -1177,7 +1148,7 @@ while (open) {
     case "submit": {
       const paid = d.paid;
       const ids = Object.keys(d.owed).map(Number).filter(id => d.owed[id] > 0 || paid[id] > 0);
-      const body = { cost: d.total.toFixed(2), description: d.desc, details: d.details, currency_code: d.cur, group_id: d.group || 0, split_equally: false };
+      const body = { cost: d.total.toFixed(2), description: d.desc, details: d.note ? d.note + "\n\n" + d.details : d.details, currency_code: d.cur, group_id: d.group || 0, split_equally: false };
       if (d.date) body.date = d.date + "T12:00:00Z";
       if (d.cat) body.category_id = d.cat;
       ids.forEach((id, i) => {
@@ -1220,20 +1191,22 @@ while (open) {
         }
         if (res.errors && Object.keys(res.errors).length) throw new Error(J(res.errors));
         const newId = res.expenses && res.expenses[0] && res.expenses[0].id;
-        if (attach === "retry" && newId) { try { await within(swMultipart("update_expense/" + newId, {}, file), 30); attach = "ok"; } catch (e) { attach = "failed"; } }
+        let posted = res.expenses && res.expenses[0];
+        if (attach === "retry" && newId) {
+          try { const u = await within(swMultipart("update_expense/" + newId, {}, file), 30); if (u.expenses && u.expenses[0]) posted = u.expenses[0]; attach = "ok"; }
+          catch (e) { attach = "failed"; }
+        }
         dropFiles(STATE, PHOTO); photo = "";
-        lastId = res.expenses && res.expenses[0] && res.expenses[0].id;
-        let noteMsg = "";
-        if (d.note && lastId) { try { await within(sw("create_comment", { expense_id: lastId, content: d.note }), 15); } catch (e) { noteMsg = " · note not added"; } }
+        lastId = newId;
+        if (newId) writeJSON(LOG, [{ t: Date.now(), id: newId, d: d.desc, a: d.total, c: d.cur, ids }, ...readLog()].slice(0, 20));
         const others = ids.filter(id => id !== data.me.id).length;
         await js(`sent(true, ${J(fmt(d.total, d.cur) + " split with " + others + " " + (others === 1 ? "person" : "people"))})`);
-        try {
-          const e = (await within(sw("get_expense/" + lastId), 15)).expense;
-          const ok = e && !e.deleted_at && Math.abs(parseFloat(e.cost) - d.total) < 0.005 && e.users.length === ids.length;
-          const hasReceipt = !!(e && e.receipt && e.receipt.original);
-          const note = !file ? "" : hasReceipt ? " · 📎 receipt attached" : " · posted without the photo";
-          await js(`verified(${ok}, ${J((ok ? "✓ Verified in Splitwise (#" + lastId + ")" : "Posted, but Splitwise shows different details") + note + noteMsg)})`);
-        } catch (e) { await js(`verified(false, "Posted, but couldn't re-check it")`); }
+        // check Splitwise's own reply instead of reading the expense back
+        const e = posted;
+        const ok = !!(e && !e.deleted_at && Math.abs(parseFloat(e.cost) - d.total) < 0.005 && (e.users || []).length === ids.length);
+        const hasReceipt = !!(e && e.receipt && e.receipt.original);
+        const note = !file ? "" : hasReceipt ? " · 📎 receipt attached" : " · posted without the photo";
+        await js(`verified(${ok}, ${J((ok ? "✓ Added in Splitwise (#" + newId + ")" : "Posted, but Splitwise shows different details") + note)})`);
       } catch (e) { await js(`sent(false, ${J("Couldn't add: " + (e.message || e))})`); }
       break;
     }
