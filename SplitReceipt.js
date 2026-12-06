@@ -718,7 +718,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 <div class="card">
  <div class="lbl">Details</div>
  <input id="desc" placeholder="What was it for?" oninput="changed()">
- <input id="note" placeholder="Note (optional), added as a comment" maxlength="200" style="margin-top:10px" oninput="changed()">
+ <input id="note" placeholder="Note (optional), added to the expense notes" maxlength="200" style="margin-top:10px" oninput="changed()">
  <div class="grid"><select id="group" onchange="pickGroup()"><option value="0">No group</option></select><input id="cur" maxlength="3" style="text-transform:uppercase;text-align:center" oninput="calc()"></div>
  <div class="grid" style="grid-template-columns:1fr 1fr"><select id="cat" onchange="changed()"></select><input id="date" type="date" onchange="calc()"></div>
 </div>
