@@ -68,11 +68,13 @@ async function loadData(force) {
   const old = readJSON(CACHE) || {};
   const needMe = force || !(old.me && old.me.id && old.people && old.people.length);
   const needCats = force || !(old.cats && old.cats.length) || Date.now() - (old.catsAt || 0) > 30 * DAY;
-  const [me, friends, groups, categories] = await Promise.all([
+  const [me, friends, groups, categories, recent] = await Promise.all([
     needMe ? sw("get_current_user").then(j => j.user) : null,
     sw("get_friends").then(j => j.friends || []),
     sw("get_groups").then(j => (j.groups || []).filter(g => g.id !== 0)),
     needCats ? sw("get_categories").then(j => j.categories || []).catch(() => null) : null,
+    // only on ⚙︎ Refresh: your latest expense, so the widget also shows splits made elsewhere
+    force ? sw("get_expenses?limit=5").then(j => (j.expenses || []).find(e => !e.deleted_at && !e.payment) || null).catch(() => undefined) : undefined,
   ]);
   // who you split with most recently, from this phone's own post log
   const last = {};
@@ -92,6 +94,7 @@ async function loadData(force) {
     // Splitwise's own categories, flattened: {id, name, parent}
     cats: categories ? categories.flatMap(c => (c.subcategories || []).map(s => ({ id: s.id, name: s.name, parent: c.name }))) : old.cats || [],
     catsAt: categories ? Date.now() : old.catsAt || 0,
+    last: recent === undefined ? old.last || null : recent && { id: recent.id, t: Date.parse(recent.date || recent.created_at) || Date.now(), d: recent.description || "Expense", a: +parseFloat(recent.cost || 0).toFixed(2), c: recent.currency_code || "USD" },
     at: Date.now(),
   };
   writeJSON(CACHE, data);
@@ -349,7 +352,8 @@ const COLORS = ["#1cc29f", "#5b8def", "#f6a04d", "#e05d8b", "#8d6be8", "#3fb6d3"
 async function buildWidget() {
   const fam = config.widgetFamily || "medium";
   const data = Keychain.contains(KC_SW) ? readJSON(CACHE) : null;
-  const lastPost = readLog()[0];
+  const logged = readLog()[0], fetched = data && data.last;
+  const lastPost = logged && fetched ? (logged.t >= fetched.t ? logged : fetched) : logged || fetched;
   const w = new ListWidget();
   const g = new LinearGradient();
   g.colors = [new Color("#0f3b31"), new Color("#0a1f1a")];
@@ -774,7 +778,7 @@ input:focus,textarea:focus{border-color:var(--acc)}
 <div class="sheet" id="settings"><div class="grab"></div>
  <h2>Settings</h2>
  <div class="acct"><div class="av" id="acAv"></div><div><b id="acName"></b><div class="mini" id="acMail" style="margin:2px 0 0"></div></div></div>
- <button class="set" onclick="act('refresh')"><span class="ic">↻</span><span>Refresh friends & groups</span></button>
+ <button class="set" onclick="act('refresh')"><span class="ic">↻</span><span>Refresh from Splitwise</span></button>
  <div class="sec">Scanning</div>
  <button class="set" onclick="act('install',state())"><span class="ic">⤓</span><span>Install / update the shortcut<small>If nothing opens, find it in Files → Downloads</small></span></button>
  <button class="set" onclick="act('paste')"><span class="ic">📄</span><span>Paste receipt text…<small>Text you copied from anywhere</small></span></button>
@@ -1123,7 +1127,7 @@ while (open) {
     case "iosSettings": await leave("app-settings:", d); break;
     case "install": await leave(INSTALL_URL, d); break;
     case "refresh":
-      try { data = await loadData(true); await js("closeSheets();refreshData(" + J(data) + ");toast('Friends & groups refreshed')"); }
+      try { data = await loadData(true); await js("closeSheets();refreshData(" + J(data) + ");toast('Refreshed from Splitwise · the widget updates on its next redraw',3200)"); }
       catch (e) { await js("toast(" + J("Couldn't refresh: " + (e.message || e)) + ")"); }
       break;
     case "reset":
@@ -1138,7 +1142,7 @@ while (open) {
     case "undo":
       try {
         const r = lastId ? await sw("delete_expense/" + lastId, {}) : { success: false };
-        if (r.success) { writeJSON(LOG, readLog().filter(e => e.id !== lastId)); lastId = null; }
+        if (r.success) { writeJSON(LOG, readLog().filter(e => e.id !== lastId)); if (data && data.last && data.last.id === lastId) { data.last = null; writeJSON(CACHE, data); } lastId = null; }
         await js(`undone(${!!r.success}, ${J(r.success ? "Removed from Splitwise" : "Couldn't undo")})`);
       } catch (e) { await js(`undone(false, ${J("Couldn't undo: " + (e.message || e))})`); }
       break;

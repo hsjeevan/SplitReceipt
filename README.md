@@ -140,7 +140,7 @@ shortcuts sign --mode anyone --input Shortcut.wflow --output "shortcut/Scan Rece
 
 Base URL `https://secure.splitwise.com/api/v3.0/`, header `Authorization: Bearer <API key>`.
 
-- **Read (cached):** `get_current_user` (until you disconnect), `get_categories` (30 days), `get_friends` and `get_groups` (once a day, or ⚙︎ → Refresh). The widget makes no calls.
+- **Read (cached):** `get_current_user` (until you disconnect), `get_categories` (30 days), `get_friends` and `get_groups` (once a day). **⚙︎ → Refresh from Splitwise** reloads all of these plus your latest expense (`get_expenses?limit=5`), so the widget also shows splits made in the Splitwise app. The widget itself makes no calls.
 - **Write:** one `create_expense` per split (multipart with the receipt photo; the note goes in the expense's notes, and Splitwise's reply confirms it), `update_expense/{id}` only if the photo needs a retry, and `delete_expense/{id}` for Undo.
 
 ### Rules
