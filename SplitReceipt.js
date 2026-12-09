@@ -820,6 +820,9 @@ function show(id,on){$(id).classList.toggle("hide",!on)}
 function aiShow(on){show("aiBtn",on);show("aiHint",on)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function pp(id){for(var i=0;i<P.length;i++)if(P[i].id===id)return P[i];return{id:id,name:"?",pic:""}}
+var MYNAME="Me";
+// names written into Splitwise notes: your real first name, since friends read them too
+function real(id){return id===ME?MYNAME:first(id)}
 function first(id){if(id===ME)return"You";var n=pp(id).name.split(" "),f=n[0];return n[1]&&P.some(function(p){return p.id!==id&&p.id!==ME&&p.name.split(" ")[0]===f})?f+" "+n[1][0]+".":f}
 function ini(n){return n.split(" ").map(function(s){return s[0]||""}).join("").slice(0,2).toUpperCase()}
 function color(id){var i=P.indexOf(pp(id));return COL[(i<0?0:i)%COL.length]}
@@ -860,6 +863,7 @@ window.refreshData=function(data){renderCats(data.cats);P=data.people;G=data.gro
  $("group").innerHTML="<option value='0'>No group</option>"+G.map(function(x){return"<option value='"+x.id+"'>"+esc(x.name)+"</option>"}).join("");
  $("group").value=G.some(function(x){return String(x.id)===g})?g:"0";renderPeople()};
 window.start=function(data,opts){
+ MYNAME=(data.me&&data.me.name)||"Me";
  opts=opts||{};
  P=data.people;G=data.groups;ME=data.me.id;renderCats(data.cats);
  $("connect").style.display="none";show("main",true);
@@ -1018,7 +1022,7 @@ function review(){var c=compute();last=c;
  $("shSub").textContent=money(c.total)+((parseFloat($("disc").value)||0)?" (discount −"+money(parseFloat($("disc").value))+")":"")+" · paid by "+(c.multi?Object.keys(c.paid).map(function(k){return first(+k)+" "+money(c.paid[k])}).join(", "):first(c.payer))+($("group").value!="0"?" · "+$("group").selectedOptions[0].text:"")+(catName()?" · "+catName():"")+($("note").value.trim()?" · “"+$("note").value.trim()+"”":"");
  $("shList").innerHTML=sel.map(function(id){var net=r2((c.paid[id]||0)-(c.owed[id]||0));return"<div class='bd'><div class='av' style='"+avStyle(id)+"'>"+avTxt(id)+"</div><span class='nm'>"+esc(id===ME?"You":pp(id).name)+"<br><small>share "+money(c.owed[id]||0)+(c.paid[id]?" · paid "+money(c.paid[id]):"")+"</small></span><b style='color:"+(Math.abs(net)<0.005?"var(--mute)":net>0?"var(--acc2)":"var(--neg)")+"'>"+(Math.abs(net)<0.005?"settled":(net>0?"gets back ":"owes ")+money(Math.abs(net)))+"</b></div>"}).join("");
  $("rev").classList.add("show");$("revBg").classList.add("show")}
-function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?sel.filter(function(id){return i.units[id]}).map(function(id){return first(id)+" "+i.units[id]}).join(", "):i.who.map(first).join(", "))+")"}).join("\n"):"Split evenly";
+function send(){if(sending)return;sending=true;var c=last,details=mode==="items"?items.filter(function(i){return i.price&&assigned(i)}).map(function(i,k){return(i.qty>1?i.qty+"× ":"")+(i.name.trim()||"Item "+(k+1))+" "+i.price.toFixed(2)+" ("+(i.byUnit?sel.filter(function(id){return i.units[id]}).map(function(id){return real(id)+" "+i.units[id]}).join(", "):i.who.map(real).join(", "))+")"}).join("\n"):"Split evenly";
  if(mode==="items"){var tx=parseFloat($("tax").value)||0,tp=parseFloat($("tip").value)||0;if(tx)details+="\nTax "+tx.toFixed(2);if(tp)details+="\nTip "+tp.toFixed(2);var dc=parseFloat($("disc").value)||0;if(dc)details+="\nDiscount -"+dc.toFixed(2)}
  closeSheets();$("go").disabled=true;$("go").textContent="Adding…";
  act("submit",{hasPhoto:hasPhoto,date:$("date").value,desc:$("desc").value.trim()||"Receipt split",note:$("note").value.trim(),cat:+$("cat").value||0,cur:($("cur").value||"USD").toUpperCase(),group:+$("group").value,owed:c.owed,paid:c.paid,total:c.total,details:details})}
